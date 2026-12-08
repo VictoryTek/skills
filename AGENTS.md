@@ -1,0 +1,56 @@
+# AGENTS.md
+**skills** — personal agent skills collection. Languages: Markdown. Frameworks: none. Package manager(s): none.
+
+## Commands
+
+Build:
+- None yet — add when the build system is set up
+
+Test:
+- None yet — add when the build system is set up
+
+Preflight (final gate): None — run Build and Test commands as the gate
+Fast verify (also run by the Stop hook): None yet
+
+## Repository
+
+- Key directories:
+  - `skills/` — one folder per skill: `skills/<name>/SKILL.md`
+- Architecture: vexos-nix takes this repo as the `skills` flake input, and its `modules/agent-skills.nix` links every skill into `~/.claude/skills` and `~/.agents/skills`
+- Constraints:
+  - Skill layout: the frontmatter `name:` matches the folder name; a folder without a `SKILL.md` is not a skill
+  - Skill names: a name already in vexos-nix's `files/agent-skills/` fails the vexos-nix build
+  - Rollout: a merged change reaches hosts after the daily flake update and a rebuild; the installed copy under `~/.claude/skills` is read-only, so edit `skills/` here
+  - CI: none
+
+## Forbidden commands
+
+Never run these. Settings block them where possible.
+
+None identified
+
+## How to work
+
+State the task's tier in one line before starting. If it fits two, use the larger.
+
+- **Tier 1 — ask or explore** (questions, reading code, anything that changes no files): just answer.
+- **Tier 2 — standard change** (bug fix, small feature, config or docs change, tests; a few files, no new dependency, no change to a public interface, schema, or build/CI config).
+- **Tier 3 — major change** (new dependency; many files or modules; public interface, schema, or migration; security-sensitive code; build, CI, or deploy config; hard to reverse): plan mode, and **wait for approval** before editing.
+
+For Tier 2 and 3, and whenever a workflow skill runs, load the `land` skill before the first edit: it holds the steps, the git and GitHub rules, review, merging, and commit text. If it is not installed, say so and stop at an open pull request. The user can ask for more or less process ("just do it", "full process"); forbidden commands, verification, review, and the merge rules still apply.
+
+Merge policy: ask before merging, then merge when the `land` skill's merge rules hold. To make a human click merge instead, change this line to "Merge policy: stop at an open pull request."
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `VictoryTek/skills`, via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context. See `docs/agents/domain.md`.
