@@ -172,7 +172,16 @@ trust=""
 
 # note_switch <dir> <switch|checkout> <args...>
 note_switch() {
-  local d="$1" sub="$2" to="" new="" detach="" track="" n=0 top f; shift 2
+  local d="$1" sub="$2" to="" new="" detach="" track="" n=0 top f a odd="" start=("${@:3}"); shift 2
+  # Only these flags always switch when the command succeeds (--help, -p and others do not).
+  for a in "${start[@]}"; do
+    case "$a" in
+      --) break ;;
+      -|--quiet|--create|--create=*|--force-create|--force-create=*|--orphan|--orphan=*|--detach|--track|--track=*|--no-track) ;;
+      --*) odd=1 ;;
+      -*) [[ $a =~ ^-[qdt]*([cCbB].*)?$ ]] || odd=1 ;;
+    esac
+  done
   top="$(tree_of "$d")"; [ -n "$top" ] || return 0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -211,7 +220,7 @@ note_switch() {
   fi
   [ -n "$detach" ] && to=""
   switches+=("$top|$to")
-  [ -n "$unsure" ] || trust="$trust|$top|"
+  [ -n "$unsure$odd" ] || trust="$trust|$top|"
 }
 
 # Blocks when <dir> is a checkout of this repository that is on the default branch.
@@ -284,12 +293,14 @@ check_git() {
       -c|--config-env) hookspath "${2-}"; shift ;;
       -c?*|--config-env=*) hookspath "${1#-c}"; hookspath "${1#--config-env=}" ;;
       --git-dir|--work-tree|--namespace) shift ;;
-      -*) ;;
+      -*) unsure=1 ;;  # --help and the like run no subcommand
       *) break ;;
     esac
     shift
   done
   local sub="${1-}"; shift
+  # Any other command may move HEAD (rebase, symbolic-ref, branch -m).
+  case "$sub" in switch|checkout|commit|push|add|rm|mv|restore|status|diff|log|show|fetch|rev-parse) ;; *) trust="" ;; esac
   case "$sub" in
     commit) check_commit_flags "$@"; check_branch "$d" ;;
     reset)
@@ -560,11 +571,11 @@ run() {
           fi
         done
         [ -z "$inx" ] || [ ${#sub[@]} -eq 0 ] || { run "${sub[@]}"; dir="$from"; }
-        trust=""; break ;;
+        break ;;
       watch)
         # watch runs its words as one shell command.
         skip_opts nq "--interval --equexit" "$@"
-        walk_apart "${rest[*]}"; trust=""; break ;;
+        walk_apart "${rest[*]}"; break ;;
       parallel)
         skip_opts jSaNnLlIEdsPCWHM "--jobs --sshlogin --sshloginfile --arg-file --max-args --max-lines --max-replace-args --delimiter --results --joblog --colsep --header --tagstring --workdir --tmpdir --retries --timeout --halt --load --memfree --replace --eof --shell" "$@"
         # The command ends where the argument list starts.
@@ -572,12 +583,14 @@ run() {
         for a in "${rest[@]}"; do case "$a" in :::|::::|:::+|::::+) break ;; *) cmdw+=("$a") ;; esac; done
         if [ ${#cmdw[@]} -gt 0 ]; then walk_apart "${cmdw[*]}"
         else for a in "${feed[@]}"; do walk_apart "$a"; done; fi
-        trust=""; break ;;
+        break ;;
       ssh)
         # The words after the host run on the remote shell.
         skip_opts bcDEeFIiJLlmOopQRSWw "" "$@"
-        [ ${#rest[@]} -le 1 ] || walk_apart "${rest[*]:1}"
-        trust=""; break ;;
+        # Options and "--" may also follow the host.
+        skip_opts bcDEeFIiJLlmOopQRSWw "" "${rest[@]:1}"
+        [ ${#rest[@]} -eq 0 ] || walk_apart "${rest[*]}"
+        break ;;
       timeout) skip_opts ks "--kill-after --signal" "$@"; rest=("${rest[@]:1}") ;;
       nice) skip_opts n "--adjustment" "$@" ;;
       stdbuf) skip_opts ioe "--input --output --error" "$@" ;;
@@ -613,7 +626,7 @@ run() {
 # walk <text>: checks its commands in order, following cd (a cd inside parentheses ends with them).
 nesting=0
 walk() {
-  local w feed=() piped="" top linked="" unsure="" trusts=() links=()
+  local w feed=() piped="" top before linked="" unsure="" trusts=() links=()
   nesting=$((nesting + 1))
   [ "$nesting" -le 8 ] || block "commands are nested too deeply to check. Run them directly."
   while IFS=$'\037' read -r -a w; do
@@ -631,14 +644,16 @@ walk() {
         [ ${#stack[@]} -gt 0 ] && { top=$((${#stack[@]} - 1)); dir="${stack[$top]}"; unset "stack[$top]"; }
         [ ${#trusts[@]} -gt 0 ] && { top=$((${#trusts[@]} - 1)); trust="${trusts[$top]}"; unset "trusts[$top]"; } ;;
       $'\002'*) walk_apart "${w[0]:1}" ;;
-      "}") ;;
+      "}") trust="" ;;  # A group or function body may not have run.
       *)
         [ -n "$piped" ] || feed=()
         piped=""
         [ -n "$linked" ] || trust=""
-        # After "!" the next command runs when this one fails.
-        [ "${w[0]}" = "!" ] && unsure=1
+        before="$trust"
         run "${w[@]}"
+        # Only a plain git command can vouch for a switch: wrappers, "!" and other
+        # shells can succeed without it.
+        [ "${w[0]##*/}" = git ] || [ ${#trust} -le ${#before} ] || trust="$before"
         linked="" unsure="" ;;
     esac
   done <<<"$(split_cmd "$1")"

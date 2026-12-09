@@ -56,6 +56,19 @@ expect "switch -qc, separate name"      main allowed 'git switch -q -c y7 && git
 expect "switch && (x); commit"            main blocked 'git switch -qc y8 && (true); git commit -m y'
 expect "switch && substitution; commit"         main blocked 'git switch -qc y9 && echo $(date); git commit -m y'
 expect "switch && (commit)"               main allowed 'git switch -qc z1 && (git commit -m y)'
+expect "|| { switch; } && commit"        main blocked 'true || { true && git switch -qc x; } && git commit -m y'
+expect "function body switch"           main blocked 'f() { git switch -qc x; } && git commit -m y'
+expect "switch --help"                  main blocked 'git switch --help && git commit -m y'
+expect "git --help switch"              main blocked 'git --help switch -c x && git commit -m y'
+expect "checkout -p"                    main blocked 'git checkout -p feat && git commit -m y'
+expect "checkout --pathspec-from-file"  main blocked 'git checkout --pathspec-from-file=l feat && git commit -m y'
+expect "xargs switch"                   main blocked "printf '' | xargs -r git switch -qc x && git commit -m y"
+expect "env --help switch"              main blocked 'env --help git switch -c x && git commit -m y'
+expect "bash -n switch"                 main blocked 'bash -n -c "git switch -qc x" && git commit -m y'
+expect "switch, rebase, commit"         main blocked 'git switch -qc x && git rebase -q HEAD main && git commit -m y'
+expect "switch, symbolic-ref, commit"   main blocked 'git switch -qc x && git symbolic-ref HEAD refs/heads/main && git commit -m y'
+expect "ssh host -- commit"             main blocked 'ssh user@host -- git commit -m y'
+expect "ssh host -p commit"             main blocked 'ssh host -p 22 git commit -m y'
 expect "commit on main stays blocked"   main blocked 'git commit -m y'
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
