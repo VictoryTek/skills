@@ -346,11 +346,12 @@ check_git() {
       done ;;
     am)
       # -n is --no-verify, alone or in a group such as -3n; am has no other --no-v option. -C, -p and -S take the rest of the group as a value.
-      local f
+      local f noop=""
       while [ $# -gt 0 ]; do
         case "$1" in
           --) break ;;
           --no-v*) block "do not skip hooks (--no-verify)." ;;
+          --abort|--quit|--show-current-patch|--show-current-patch=*) noop=1 ;;  # these create no commit
           --whitespace|--directory|--exclude|--include|--quoted-cr|--patch-format|--resolvemsg|--empty) shift ;;
           --*) ;;
           -*)
@@ -365,7 +366,8 @@ check_git() {
             done ;;
         esac
         shift
-      done ;;
+      done
+      [ -n "$noop" ] || check_branch "$d" ;;
     push)
       local names=()
       while [ $# -gt 0 ]; do
