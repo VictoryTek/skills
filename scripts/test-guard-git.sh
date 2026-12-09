@@ -126,4 +126,12 @@ expect "am -Sn is a key id"                  feat allowed 'git am -Sn x.patch'
 expect "am --exclude -n is a value"          feat allowed 'git am --exclude -n x.patch'
 expect "am -- -n is a file"                  feat allowed 'git am -- -n'
 
+expect "switch -qf"                          feat blocked 'git switch -qf main'
+expect "switch -fq"                          feat blocked 'git switch -fq main'
+expect "switch -mf"                          feat blocked 'git switch -mf main'
+expect "switch -qfc"                         feat blocked 'git switch -qfc z1'
+expect "switch -qc, f-name"                  feat allowed 'git switch -qc fix-1'
+expect "switch glued f-name"                 feat allowed 'git switch -qcfix-2'
+expect "switch glued -C f-name"              feat allowed 'git switch -Cfix-3'
+
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
