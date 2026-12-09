@@ -381,13 +381,15 @@ check_api() {
 
 # Only origin is a target, and a merge needs a recorded review and green checks.
 check_gh() {
-  local repo="" args=() all=("$@")
+  local repo="" help="" args=() all=("$@")
   while [ $# -gt 0 ]; do
     case "$1" in
       -R|--repo) repo="${2-}"; shift ;;
       --repo=*) repo="${1#*=}" ;;
       -R?*) repo="${1#-R}"; repo="${repo#=}" ;;
       --admin|--admin=*) block "--admin bypasses the merge rules. Not allowed." ;;
+      --help|-h) help=1 ;;
+      --help=*|-h=*) help="" ;; # a later =false turns help off, so the gate must run
       --body|--body-file|--subject|--title|--author-email|--match-head-commit) shift ;;
       --*) ;;
       -*[bFtA]) shift ;;
@@ -411,6 +413,8 @@ check_gh() {
     *://*) [[ $sel == *"/$slug/"* ]] || block "'$sel' is not in origin ($slug)." ;;
   esac
   [ "${args[0]} ${args[1]}" = "pr merge" ] || return 0
+  # --help prints usage and merges nothing.
+  [ -z "$help" ] || return 0
 
   command -v gh >/dev/null 2>&1 || block "gh is not installed, so the merge gate cannot run."
   local head files n out rc
