@@ -7,10 +7,10 @@ Build:
 - None yet — add when the build system is set up
 
 Test:
-- None yet — add when the build system is set up
+- `bash scripts/test-check-skills.sh && bash scripts/check-skills.sh`
 
 Preflight (final gate): None — run Build and Test commands as the gate
-Fast verify (also run by the Stop hook): None yet
+Fast verify (also run by the Stop hook): `bash scripts/test-check-skills.sh && bash scripts/check-skills.sh`
 
 ## Repository
 
@@ -21,7 +21,7 @@ Fast verify (also run by the Stop hook): None yet
   - Skill layout: the frontmatter `name:` matches the folder name; a folder without a `SKILL.md` is not a skill
   - Skill names: a name already in vexos-nix's `files/agent-skills/` fails the vexos-nix build
   - Rollout: a merged change reaches hosts after the daily flake update and a rebuild; the installed copy under `~/.claude/skills` is read-only, so edit `skills/` here
-  - CI: none
+  - CI: `.github/workflows/check.yml` runs the Test command on every pull request and push to main
 
 ## Forbidden commands
 
