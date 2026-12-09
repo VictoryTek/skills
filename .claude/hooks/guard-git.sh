@@ -333,7 +333,16 @@ check_git() {
         case "$a" in -f|--force|--discard-changes) block "this discards local edits. Ask the user." ;; esac
       done
       note_switch "$d" switch "$@" ;;
-    checkout) check_discard checkout "$@"; note_switch "$d" checkout "$@" ;;
+    checkout)
+      for a in "$@"; do
+        case "$a" in
+          --) break ;;
+          --force|--discard-changes) block "this discards local edits. Ask the user." ;;
+          --*) ;;
+          -*f*) block "this discards local edits. Ask the user." ;;
+        esac
+      done
+      check_discard checkout "$@"; note_switch "$d" checkout "$@" ;;
   esac
 }
 
