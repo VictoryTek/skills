@@ -253,14 +253,13 @@ check_git() {
 
 # Only origin is a target, and a merge needs a recorded review and green checks.
 check_gh() {
-  local repo="" auto="" args=()
+  local repo="" args=()
   while [ $# -gt 0 ]; do
     case "$1" in
       -R|--repo) repo="${2-}"; shift ;;
       --repo=*) repo="${1#*=}" ;;
       -R?*) repo="${1#-R}"; repo="${repo#=}" ;;
       --admin|--admin=*) block "--admin bypasses the merge rules. Not allowed." ;;
-      --auto|--auto=true) auto=1 ;;
       --body|--body-file|--subject|--title|--author-email|--match-head-commit) shift ;;
       --*) ;;
       -*[bFtA]) shift ;;
@@ -293,11 +292,10 @@ check_gh() {
     n="$(gh pr view ${sel:+"$sel"} ${slug:+-R "$slug"} --json comments --jq "[.comments[].body | select(startswith(\"Review: PASS $head\"))] | length" 2>/dev/null)"
     [ "${n:-0}" -ge 1 ] || block "no independent review recorded for commit $head. Run the reviewer, fix findings, then post: gh pr comment $sel --body 'Review: PASS $head'"
   fi
-  if [ -z "$auto" ]; then
-    out="$(gh pr checks ${sel:+"$sel"} ${slug:+-R "$slug"} 2>&1)"; rc=$?
-    [ "$rc" -eq 0 ] || block "checks are not all green (exit $rc). Wait with 'gh pr checks $sel --watch' or fix the failure.
+  # --auto gets no exception: it merges at once when no branch rule holds the PR back.
+  out="$(gh pr checks ${sel:+"$sel"} ${slug:+-R "$slug"} 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] || block "checks are not all green (exit $rc). Wait with 'gh pr checks $sel --watch' or fix the failure.
 $(printf '%s\n' "$out" | tail -n 15)"
-  fi
 }
 
 # Walk the commands in order, following cd (a cd inside parentheses ends with them).
