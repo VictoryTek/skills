@@ -583,7 +583,7 @@ run() {
         done
         walk_apart "${rest[*]}"; break ;;
       parallel)
-        skip_opts jSaNnLlIEdsPCWHM "--jobs --sshlogin --sshloginfile --arg-file --max-args --max-lines --max-replace-args --delimiter --results --joblog --colsep --header --tagstring --workdir --tmpdir --retries --timeout --halt --load --memfree --replace --eof --shell" "$@"
+        skip_opts jSaNnLIEdsPCWH "--jobs --sshlogin --sshloginfile --arg-file --max-args --max-lines --max-replace-args --delimiter --results --joblog --colsep --header --tagstring --workdir --tmpdir --retries --timeout --halt --load --memfree --replace --eof --shell" "$@"
         # The command ends where the argument list starts.
         local cmdw=() jobs=() list=""
         for a in "${rest[@]}"; do
