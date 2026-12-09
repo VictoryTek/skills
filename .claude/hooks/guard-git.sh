@@ -100,13 +100,16 @@ join() {
 is_default() { [ -n "$1" ] && case "|main|master|$def|" in *"|$1|"*) true ;; *) false ;; esac; }
 tree_of() { git -C "$1" rev-parse --show-toplevel 2>/dev/null; }
 
-# Checkouts that an earlier part of this command moves to the default branch.
-moved="|"
-switched="|"
+# Branch switches made earlier in this command, one "<checkout>|<branch>" each.
+switches=()
+switched_to() {
+  local e
+  for e in "${switches[@]}"; do case "$e" in "$1|"*) printf '%s\n' "${e#"$1|"}" ;; esac; done
+}
 
 # note_switch <dir> <switch|checkout> <args...>
 note_switch() {
-  local d="$1" sub="$2" to="" new="" detach="" n=0 top; shift 2
+  local d="$1" sub="$2" to="" new="" detach="" track="" n=0 top; shift 2
   top="$(tree_of "$d")"; [ -n "$top" ] || return 0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -114,9 +117,10 @@ note_switch() {
       --create=*|--force-create=*|--orphan=*) to="${1#*=}"; new=1; break ;;
       -[cCbB]?*) to="${1:2}"; new=1; break ;;
       -d|--detach) detach=1 ;;
+      -t|--track|--track=*) track=1 ;;
       --) [ "$sub" = checkout ] && return 0 ;;
-      -) # After a switch in this command, "-" goes back to where it started.
-         [[ $switched == *"|$top|"* ]] || to="$(git -C "$d" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)"
+      -) # The branch before the latest one, counting the switches in this command.
+         to="$({ git -C "$d" rev-parse --abbrev-ref '@{-1}'; echo "$(git -C "$d" branch --show-current)"; switched_to "$top"; } 2>/dev/null | tail -n 2 | head -n 1)"
          n=$((n + 1)) ;;
       -*) ;;
       *\>|*\<) shift ;;
@@ -125,21 +129,22 @@ note_switch() {
     esac
     shift
   done
+  # --track <remote>/<branch> makes and switches to <branch>.
+  [ -n "$track" ] && [ -z "$new" ] && { to="${to#*/}"; new=1; }
   if [ -z "$new$detach" ] && [ "$sub" = checkout ]; then
     # More than one name, or a name that is no branch, restores files instead of switching.
     [ "$n" -eq 1 ] || return 0
-    [ -z "$to" ] || is_default "$to" || git -C "$d" show-ref -q --verify "refs/heads/$to" || return 0
+    is_default "$to" || git -C "$d" show-ref -q --verify "refs/heads/$to" || return 0
   fi
-  switched="$switched$top|"
-  moved="${moved//"|$top|"/|}"
-  [ -z "$detach" ] && is_default "$to" && moved="$moved$top|"
+  [ -n "$detach" ] && to=""
+  switches+=("$top|$to")
 }
 
 # Blocks when <dir> is a checkout of this repository that is on the default branch.
 check_branch() {
   [ -d "$1" ] || block "cannot tell which directory this runs in ($1). Use a literal path: git -C <path> ..."
   [ "$(repo_id "$1")" = "$this_repo" ] || return 0
-  [[ $moved == *"|$(tree_of "$1")|"* ]] && block "this commits or pushes after switching to the default branch. Use a feature branch."
+  is_default "$(switched_to "$(tree_of "$1")" | tail -n 1)" && block "this commits or pushes after switching to the default branch. Use a feature branch."
   local cur; cur="$(git -C "$1" branch --show-current 2>/dev/null)"
   is_default "$cur" && block "you are on the default branch ($cur). Create a feature branch first (git switch -c <type>/<short-name>)."
   return 0
@@ -147,19 +152,19 @@ check_branch() {
 
 # check_discard <checkout|restore> <args...>: blocks a "." that overwrites the working tree.
 check_discard() {
-  local sub="$1" a all="" staged="" tree=""; shift
+  local sub="$1" a all="" staged="" worktree=""; shift
   for a in "$@"; do
     case "$a" in
       .|./|:/) all=1 ;;
       --staged) staged=1 ;;
-      --worktree) tree=1 ;;
+      --worktree) worktree=1 ;;
       --*|-s?*) ;;  # -s<tree>: the rest is a ref name, not flags
-      -*) [[ $a == *S* ]] && staged=1; [[ $a == *W* ]] && tree=1 ;;
+      -*) [[ $a == *S* ]] && staged=1; [[ $a == *W* ]] && worktree=1 ;;
     esac
   done
   [ -n "$all" ] || return 0
   # restore --staged on its own only unstages.
-  [ "$sub" = restore ] && [ -n "$staged" ] && [ -z "$tree" ] && return 0
+  [ "$sub" = restore ] && [ -n "$staged" ] && [ -z "$worktree" ] && return 0
   block "this discards all local edits. Ask the user."
 }
 
@@ -202,32 +207,27 @@ check_git() {
   case "$sub" in
     commit) check_commit_flags "$@"; check_branch "$d" ;;
     push)
+      local names=()
       while [ $# -gt 0 ]; do
         case "$1" in
           --repo=*) remote="${1#*=}" ;;
           --repo) remote="${2-}"; shift ;;
-          -o|--push-option|--receive-pack|--exec) shift ;;
-          -*) ;;
-          *\>|*\<) shift ;;
-          *\>*|*\<*) ;;
-          *) remote="$1"; break ;;
+          -o|--push-option|--receive-pack|--exec|*\>|*\<) shift ;;
+          -*|*\>*|*\<*) ;;
+          *) names+=("$1") ;;
         esac
         shift
       done
+      remote="${names[0]-$remote}"
       [ -z "$remote" ] || [ "$remote" = origin ] || [ "$remote" = "$origin_url" ] \
         || block "'$remote' is not origin. Nothing is sent to another repository unless the user does it by hand."
       # The refspecs, with quotes removed.
-      shift
-      while [ $# -gt 0 ]; do
-        case "$1" in
-          -o|--push-option|--receive-pack|--exec|*\>|*\<) shift ;;
-          -*|*\>*|*\<*) ;;
+      for a in "${names[@]:1}"; do
+        case "$a" in
           +*|:?*) block "force pushes and remote deletes are not allowed. Push a normal commit to your own branch." ;;
-          *)
-            a="${1##*:}"; a="${a#refs/}"; a="${a#heads/}"
-            is_default "$a" && block "never push to the default branch. Push your feature branch and open a pull request." ;;
         esac
-        shift
+        a="${a##*:}"; a="${a#refs/}"; a="${a#heads/}"
+        is_default "$a" && block "never push to the default branch. Push your feature branch and open a pull request."
       done
       check_branch "$d" ;;
     branch)
