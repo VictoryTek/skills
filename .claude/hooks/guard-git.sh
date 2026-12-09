@@ -330,6 +330,28 @@ check_git() {
           --no-veri*) block "do not skip hooks (--no-verify)." ;;
         esac
       done ;;
+    am)
+      # -n is --no-verify, alone or in a group such as -3n; am has no other --no-v option. -C, -p and -S take the rest of the group as a value.
+      local f
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --) break ;;
+          --no-v*) block "do not skip hooks (--no-verify)." ;;
+          --whitespace|--directory|--exclude|--include|--quoted-cr|--patch-format|--resolvemsg|--empty) shift ;;
+          --*) ;;
+          -*)
+            f="${1#-}"
+            while [ -n "$f" ]; do
+              case "${f:0:1}" in
+                n) block "do not skip hooks (git am -n is --no-verify)." ;;
+                C|p) [ ${#f} -eq 1 ] && shift; break ;;
+                S) break ;;
+              esac
+              f="${f:1}"
+            done ;;
+        esac
+        shift
+      done ;;
     push)
       local names=()
       while [ $# -gt 0 ]; do

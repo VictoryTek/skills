@@ -111,4 +111,19 @@ expect "pull --no-verbose"                   feat allowed 'git pull --no-verbose
 expect "pull --no-verify-signatures"         feat allowed 'git pull --no-verify-signatures'
 expect "merge --no-verify-signatures"        feat allowed 'git merge --no-verify-signatures x'
 
+expect "am --no-verify"                      feat blocked 'git am --no-verify x.patch'
+expect "am --no-veri"                        feat blocked 'git am --no-veri x.patch'
+expect "am --no-v"                           feat blocked 'git am --no-v x.patch'
+expect "am -n"                               feat blocked 'git am -n x.patch'
+expect "am -3n"                              feat blocked 'git am -3n x.patch'
+expect "am -n after -C"                      feat blocked 'git -C . am -n x.patch'
+expect "am -n after a value"                 feat blocked 'git am --directory sub -n x.patch'
+expect "am"                                  feat allowed 'git am x.patch'
+expect "am --continue"                       feat allowed 'git am --continue'
+expect "am --verify"                         feat allowed 'git am --verify x.patch'
+expect "am -C1n is a value"                  feat allowed 'git am -C1n x.patch'
+expect "am -Sn is a key id"                  feat allowed 'git am -Sn x.patch'
+expect "am --exclude -n is a value"          feat allowed 'git am --exclude -n x.patch'
+expect "am -- -n is a file"                  feat allowed 'git am -- -n'
+
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
