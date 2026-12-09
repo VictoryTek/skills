@@ -27,7 +27,8 @@ def="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^o
 # command into one line per simple command, words separated by \037, quotes removed.
 # $(...) and backticks run even inside double quotes, so their commands are listed too.
 # A heredoc body is skipped; with an unquoted tag only its substitutions run. A pipe is
-# listed as "|". A body on a line that names a shell is also listed whole, after \002.
+# listed as "|", and "&&" and "||" as \003and and \003or. A body on a line that names a
+# shell is also listed whole, after \002.
 # A newline inside a word is written \035.
 split_cmd() { printf '%s\n' "$1" | awk '
   function word() {
@@ -41,14 +42,14 @@ split_cmd() { printf '%s\n' "$1" | awk '
     w = ""; got = 0; quoted = 0
   }
   function seg()  { word(); if (n) print line; line = ""; n = 0 }
-  # A substitution is listed first, between "(" and ")", then the command around it resumes.
+  # A substitution is listed first, between "\003sub" and "\003end", then the command around it resumes.
   function enter(end) {
     top++; Q[top] = q; W[top] = w "$"; LN[top] = line; N[top] = n; P[top] = depth; C[top] = end; K[top] = cases; A[top] = arith
     q = ""; w = ""; got = 0; line = ""; n = 0; depth = 0; cases = 0; arith = 0; quoted = 0
-    print "("
+    print "\003sub"
   }
   function leave() {
-    seg(); print ")"
+    seg(); print "\003end"
     q = Q[top]; w = W[top]; got = 1; line = LN[top]; n = N[top]; depth = P[top]; cases = K[top]; arith = A[top]; top--
   }
   # A redirection ends the word it is stuck to. "2>" and ">>" are one operator.
@@ -128,8 +129,9 @@ split_cmd() { printf '%s\n' "$1" | awk '
       else if (c == "\n") { seg(); if (docs) bodies(); shell = 0 }
       else if (c == "|") {
         seg(); d = substr(text, i + 1, 1)
-        if (d == "|") i++; else { print "|"; if (d == "&") i++ }
+        if (d == "|") { i++; print "\003or" } else { print "|"; if (d == "&") i++ }
       }
+      else if (c == "&" && substr(text, i + 1, 1) == "&") { seg(); print "\003and"; i++ }
       else if (c == ";" || c == "&") seg()
       else { w = w c; got = 1 }
     }
@@ -163,6 +165,10 @@ switched_to() {
   local e
   for e in "${switches[@]}"; do case "$e" in "$1|"*) printf '%s\n' "${e#"$1|"}" ;; esac; done
 }
+
+# Checkouts, each as "|<checkout>|", where a switch is sure to have run when the next command
+# does: only "&&" leads from it to here.
+trust=""
 
 # note_switch <dir> <switch|checkout> <args...>
 note_switch() {
@@ -205,17 +211,17 @@ note_switch() {
   fi
   [ -n "$detach" ] && to=""
   switches+=("$top|$to")
+  [ -n "$unsure" ] || trust="$trust|$top|"
 }
 
 # Blocks when <dir> is a checkout of this repository that is on the default branch.
 check_branch() {
   [ -d "$1" ] || block "cannot tell which directory this runs in ($1). Use a literal path: git -C <path> ..."
   [ "$(repo_id "$1")" = "$this_repo" ] || return 0
-  local top sw cur; top="$(tree_of "$1")"
+  local top cur; top="$(tree_of "$1")"
   is_default "$(switched_to "$top" | tail -n 1)" && block "this commits or pushes after switching to the default branch. Use a feature branch."
-  # A switch earlier in this command decides the branch the commit lands on.
-  sw="$(switched_to "$top" | wc -l)"
-  [ "$sw" -gt 0 ] && return 0
+  # The commit lands on the branch of a switch that is sure to have run.
+  [[ $trust == *"|$top|"* ]] && return 0
   cur="$(git -C "$1" branch --show-current 2>/dev/null)"
   is_default "$cur" && block "you are on the default branch ($cur). Create a feature branch first (git switch -c <type>/<short-name>)."
   return 0
@@ -542,23 +548,23 @@ run() {
       busybox) rest=("$@") ;;
       find)
         # Each -exec, -execdir, -ok or -okdir runs a command, up to ";" or "+".
-        local sub=() inx=""
+        local sub=() inx="" from="$dir"
         for a in "$@"; do
           if [ -n "$inx" ]; then
             case "$a" in
-              ";"|"+") run "${sub[@]}"; sub=(); inx="" ;;
+              ";"|"+") run "${sub[@]}"; dir="$from"; sub=(); inx="" ;;
               *) sub+=("$a") ;;
             esac
           else
             case "$a" in -exec|-execdir|-ok|-okdir) inx=1 ;; esac
           fi
         done
-        [ -z "$inx" ] || [ ${#sub[@]} -eq 0 ] || run "${sub[@]}"
-        break ;;
+        [ -z "$inx" ] || [ ${#sub[@]} -eq 0 ] || { run "${sub[@]}"; dir="$from"; }
+        trust=""; break ;;
       watch)
         # watch runs its words as one shell command.
         skip_opts nq "--interval --equexit" "$@"
-        walk_apart "${rest[*]}"; break ;;
+        walk_apart "${rest[*]}"; trust=""; break ;;
       parallel)
         skip_opts jSaNnLlIEdsPCWHM "--jobs --sshlogin --sshloginfile --arg-file --max-args --max-lines --max-replace-args --delimiter --results --joblog --colsep --header --tagstring --workdir --tmpdir --retries --timeout --halt --load --memfree --replace --eof --shell" "$@"
         # The command ends where the argument list starts.
@@ -566,12 +572,12 @@ run() {
         for a in "${rest[@]}"; do case "$a" in :::|::::|:::+|::::+) break ;; *) cmdw+=("$a") ;; esac; done
         if [ ${#cmdw[@]} -gt 0 ]; then walk_apart "${cmdw[*]}"
         else for a in "${feed[@]}"; do walk_apart "$a"; done; fi
-        break ;;
+        trust=""; break ;;
       ssh)
         # The words after the host run on the remote shell.
         skip_opts bcDEeFIiJLlmOopQRSWw "" "$@"
         [ ${#rest[@]} -le 1 ] || walk_apart "${rest[*]:1}"
-        break ;;
+        trust=""; break ;;
       timeout) skip_opts ks "--kill-after --signal" "$@"; rest=("${rest[@]:1}") ;;
       nice) skip_opts n "--adjustment" "$@" ;;
       stdbuf) skip_opts ioe "--input --output --error" "$@" ;;
@@ -607,7 +613,7 @@ run() {
 # walk <text>: checks its commands in order, following cd (a cd inside parentheses ends with them).
 nesting=0
 walk() {
-  local w feed=() piped="" top
+  local w feed=() piped="" top linked="" unsure="" trusts=() links=()
   nesting=$((nesting + 1))
   [ "$nesting" -le 8 ] || block "commands are nested too deeply to check. Run them directly."
   while IFS=$'\037' read -r -a w; do
@@ -615,14 +621,25 @@ walk() {
     case "${w[0]-}" in
       "") ;;
       "|") piped=1 ;;
-      "(") stack+=("$dir") ;;
-      ")") [ ${#stack[@]} -gt 0 ] && { top=$((${#stack[@]} - 1)); dir="${stack[$top]}"; unset "stack[$top]"; } ;;
+      $'\003and') linked=1 ;;
+      $'\003or') unsure=1 ;;
+      # A substitution runs inside its command, so the "&&" in front still leads to that command.
+      $'\003sub') stack+=("$dir"); trusts+=("$trust"); links+=("$linked") ;;
+      "(") stack+=("$dir"); trusts+=("$trust") ;;
+      $'\003end'|")")
+        [ "${w[0]}" = ")" ] || { top=$((${#links[@]} - 1)); linked="${links[$top]}"; unset "links[$top]"; }
+        [ ${#stack[@]} -gt 0 ] && { top=$((${#stack[@]} - 1)); dir="${stack[$top]}"; unset "stack[$top]"; }
+        [ ${#trusts[@]} -gt 0 ] && { top=$((${#trusts[@]} - 1)); trust="${trusts[$top]}"; unset "trusts[$top]"; } ;;
       $'\002'*) walk_apart "${w[0]:1}" ;;
       "}") ;;
       *)
         [ -n "$piped" ] || feed=()
         piped=""
-        run "${w[@]}" ;;
+        [ -n "$linked" ] || trust=""
+        # After "!" the next command runs when this one fails.
+        [ "${w[0]}" = "!" ] && unsure=1
+        run "${w[@]}"
+        linked="" unsure="" ;;
     esac
   done <<<"$(split_cmd "$1")"
   nesting=$((nesting - 1))
