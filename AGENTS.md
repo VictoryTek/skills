@@ -1,5 +1,5 @@
 # AGENTS.md
-**skills** — personal agent skills collection. Languages: Markdown. Frameworks: none. Package manager(s): none.
+**skills** — personal agent skills collection. Languages: Markdown, JavaScript (grill-ui). Frameworks: none. Package manager(s): none.
 
 ## Commands
 
@@ -8,6 +8,7 @@ Build:
 
 Test:
 - `bash scripts/test-check-skills.sh && bash scripts/check-skills.sh`
+- `node tools/grill-ui/smoke.mjs` (Node 20+; when `skills/grill-ui/` or `tools/grill-ui/` changes)
 
 Preflight (final gate): None — run Build and Test commands as the gate
 Fast verify (also run by the Stop hook): `bash scripts/test-check-skills.sh && bash scripts/check-skills.sh`
@@ -16,12 +17,14 @@ Fast verify (also run by the Stop hook): `bash scripts/test-check-skills.sh && b
 
 - Key directories:
   - `skills/` — one folder per skill: `skills/<name>/SKILL.md`
+  - `tools/<name>/` — a skill's tests and maintenance scripts, not installed on hosts
+  - `skills/grill-ui/ui/` — vendored upstream copy; change it through `tools/grill-ui/apply-overlay.mjs`
 - Architecture: vexos-nix takes this repo as the `skills` flake input, and its `modules/agent-skills.nix` links every skill into `~/.claude/skills` and `~/.agents/skills`
 - Constraints:
   - Skill layout: the frontmatter `name:` matches the folder name; a folder without a `SKILL.md` is not a skill
   - Skill names: a name already in vexos-nix's `files/agent-skills/` fails the vexos-nix build
   - Rollout: a merged change reaches hosts after the daily flake update and a rebuild; the installed copy under `~/.claude/skills` is read-only, so edit `skills/` here
-  - CI: `.github/workflows/check.yml` runs the Test command on every pull request and push to main
+  - CI: `.github/workflows/check.yml` runs the Test commands on every pull request and push to main
 
 ## Forbidden commands
 
