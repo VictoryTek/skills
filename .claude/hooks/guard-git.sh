@@ -577,7 +577,7 @@ run() {
         break ;;
       watch)
         # watch runs its words as one shell command, or with -x as they are.
-        skip_opts nq "--interval --equexit" "$@"
+        skip_opts nqs "--interval --equexit --shotsdir" "$@"
         for a in "${@:1:$#-${#rest[@]}}"; do
           case "$a" in --exec|-[!-]*x*|-x*) set -- "${rest[@]}"; continue 2 ;; esac
         done

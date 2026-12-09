@@ -33,6 +33,7 @@ expect "parallel from stdin"             main blocked 'echo "git commit -m x" | 
 expect "parallel inline commands"          main blocked "parallel ::: 'git commit -m x'"
 expect "watch -x sh -c commit"           main blocked "watch -x sh -c 'git commit -m x'"
 expect "watch -x echo is fine"           main allowed 'watch -n 5 -x echo git commit'
+expect "watch -s dir commit"              main blocked 'watch -s . git commit -m x'
 expect "parallel echo is fine"           main allowed 'parallel echo ::: git commit'
 expect "busybox sh -c commit on main"    main blocked "busybox sh -c 'git commit -m x'"
 expect "busybox echo is fine"            main allowed 'busybox echo hi'
