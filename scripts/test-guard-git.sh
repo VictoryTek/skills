@@ -69,6 +69,14 @@ expect "switch, rebase, commit"         main blocked 'git switch -qc x && git re
 expect "switch, symbolic-ref, commit"   main blocked 'git switch -qc x && git symbolic-ref HEAD refs/heads/main && git commit -m y'
 expect "ssh host -- commit"             main blocked 'ssh user@host -- git commit -m y'
 expect "ssh host -p commit"             main blocked 'ssh host -p 22 git commit -m y'
+expect "|| switch with substitution"     main blocked 'true || git switch -qc x $(true) && git commit -m y'
+expect "|| switch with backticks"        main blocked 'true || git switch -qc x `true` && git commit -m y'
+expect "switch, then @{-1}"              main blocked 'git switch -qc x && git switch -q @{-1} && git commit -m y'
+expect "switch, then checkout @{-1}"     main blocked 'git switch -qc x && git checkout -q @{-1} && git commit -m y'
+expect "switch, then checkout heads/"    main blocked 'git switch -qc x && git checkout -q heads/main && git commit -m y'
+expect "switch, then checkout in subst"  main blocked 'git switch -qc x && echo $(git checkout -q heads/main) && git commit -m y'
+expect "switch to existing branch"       main allowed 'git switch -q feat && git commit -m y'
+expect "switch, restore -- path, commit" main allowed 'git switch -qc z2 && git checkout -- a.txt && git commit -m y'
 expect "commit on main stays blocked"   main blocked 'git commit -m y'
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }

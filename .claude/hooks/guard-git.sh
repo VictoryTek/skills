@@ -169,6 +169,9 @@ switched_to() {
 # Checkouts, each as "|<checkout>|", where a switch is sure to have run when the next command
 # does: only "&&" leads from it to here.
 trust=""
+# Grows each time a git command undoes trust, so a substitution cannot give it back.
+moved=""
+distrust() { trust=""; moved+=x; }
 
 # note_switch <dir> <switch|checkout> <args...>
 note_switch() {
@@ -215,12 +218,16 @@ note_switch() {
   [ -n "$track" ] && [ -z "$new" ] && { to="${to#*/}"; new=1; }
   if [ -z "$new$detach" ] && [ "$sub" = checkout ]; then
     # More than one name, or a name that is no branch, restores files instead of switching.
-    [ "$n" -eq 1 ] || return 0
-    is_default "$to" || git -C "$d" show-ref -q --verify "refs/heads/$to" || return 0
+    [ "$n" -eq 1 ] || { distrust; return 0; }
+    is_default "$to" || git -C "$d" show-ref -q --verify "refs/heads/$to" || { distrust; return 0; }
   fi
   [ -n "$detach" ] && to=""
   switches+=("$top|$to")
-  [ -n "$unsure$odd" ] || trust="$trust|$top|"
+  # Trusted: a new branch, a detach or an existing local branch. Names such as "@{-1}" or
+  # "heads/main" can lead back to the default branch.
+  if [ -z "$unsure$odd" ] && { [ -n "$new$detach" ] || git -C "$d" show-ref -q --verify "refs/heads/$to"; }; then
+    trust="$trust|$top|"
+  else distrust; fi
 }
 
 # Blocks when <dir> is a checkout of this repository that is on the default branch.
@@ -300,7 +307,7 @@ check_git() {
   done
   local sub="${1-}"; shift
   # Any other command may move HEAD (rebase, symbolic-ref, branch -m).
-  case "$sub" in switch|checkout|commit|push|add|rm|mv|restore|status|diff|log|show|fetch|rev-parse) ;; *) trust="" ;; esac
+  case "$sub" in switch|checkout|commit|push|add|rm|mv|restore|status|diff|log|show|fetch|rev-parse) ;; *) distrust ;; esac
   case "$sub" in
     commit) check_commit_flags "$@"; check_branch "$d" ;;
     reset)
@@ -626,7 +633,7 @@ run() {
 # walk <text>: checks its commands in order, following cd (a cd inside parentheses ends with them).
 nesting=0
 walk() {
-  local w feed=() piped="" top before linked="" unsure="" trusts=() links=()
+  local w feed=() piped="" top before linked="" unsure="" trusts=() links=() unsures=() moves=()
   nesting=$((nesting + 1))
   [ "$nesting" -le 8 ] || block "commands are nested too deeply to check. Run them directly."
   while IFS=$'\037' read -r -a w; do
@@ -637,12 +644,17 @@ walk() {
       $'\003and') linked=1 ;;
       $'\003or') unsure=1 ;;
       # A substitution runs inside its command, so the "&&" in front still leads to that command.
-      $'\003sub') stack+=("$dir"); trusts+=("$trust"); links+=("$linked") ;;
+      $'\003sub') stack+=("$dir"); trusts+=("$trust"); links+=("$linked"); unsures+=("$unsure"); moves+=("$moved") ;;
       "(") stack+=("$dir"); trusts+=("$trust") ;;
       $'\003end'|")")
-        [ "${w[0]}" = ")" ] || { top=$((${#links[@]} - 1)); linked="${links[$top]}"; unset "links[$top]"; }
+        local back_moved="$moved"
+        [ "${w[0]}" = ")" ] || {
+          top=$((${#links[@]} - 1)); linked="${links[$top]}"; unsure="${unsures[$top]}"; back_moved="${moves[$top]}"
+          unset "links[$top]" "unsures[$top]" "moves[$top]"
+        }
         [ ${#stack[@]} -gt 0 ] && { top=$((${#stack[@]} - 1)); dir="${stack[$top]}"; unset "stack[$top]"; }
-        [ ${#trusts[@]} -gt 0 ] && { top=$((${#trusts[@]} - 1)); trust="${trusts[$top]}"; unset "trusts[$top]"; } ;;
+        [ ${#trusts[@]} -gt 0 ] && { top=$((${#trusts[@]} - 1)); trust="${trusts[$top]}"; unset "trusts[$top]"; }
+        [ "$back_moved" = "$moved" ] || trust="" ;;
       $'\002'*) walk_apart "${w[0]:1}" ;;
       "}") trust="" ;;  # A group or function body may not have run.
       *)
