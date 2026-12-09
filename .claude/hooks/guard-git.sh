@@ -323,9 +323,12 @@ check_git() {
         esac
         shift
       done ;;
-    merge|rebase)
+    merge|rebase|pull)
       for a in "$@"; do
-        case "$a" in --no-veri*) block "do not skip hooks (--no-verify)." ;; esac
+        case "$a" in
+          --no-verify-*) ;;  # --no-verify-signatures skips no hooks
+          --no-veri*) block "do not skip hooks (--no-verify)." ;;
+        esac
       done ;;
     push)
       local names=()
