@@ -389,6 +389,7 @@ check_gh() {
       -R?*) repo="${1#-R}"; repo="${repo#=}" ;;
       --admin|--admin=*) block "--admin bypasses the merge rules. Not allowed." ;;
       --help|-h) help=1 ;;
+      --help=*|-h=*) help="" ;; # a later =false turns help off, so the gate must run
       --body|--body-file|--subject|--title|--author-email|--match-head-commit) shift ;;
       --*) ;;
       -*[bFtA]) shift ;;
