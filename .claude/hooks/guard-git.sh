@@ -102,10 +102,12 @@ tree_of() { git -C "$1" rev-parse --show-toplevel 2>/dev/null; }
 
 # Checkouts that an earlier part of this command moves to the default branch.
 moved="|"
+switched="|"
 
 # note_switch <dir> <switch|checkout> <args...>
 note_switch() {
   local d="$1" sub="$2" to="" new="" detach="" n=0 top; shift 2
+  top="$(tree_of "$d")"; [ -n "$top" ] || return 0
   while [ $# -gt 0 ]; do
     case "$1" in
       -c|-C|-b|-B|--create|--force-create|--orphan) to="${2-}"; new=1; break ;;
@@ -113,7 +115,9 @@ note_switch() {
       -[cCbB]?*) to="${1:2}"; new=1; break ;;
       -d|--detach) detach=1 ;;
       --) [ "$sub" = checkout ] && return 0 ;;
-      -) to="$(git -C "$d" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)"; n=$((n + 1)) ;;
+      -) # After a switch in this command, "-" goes back to where it started.
+         [[ $switched == *"|$top|"* ]] || to="$(git -C "$d" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)"
+         n=$((n + 1)) ;;
       -*) ;;
       *\>|*\<) shift ;;
       *\>*|*\<*) ;;
@@ -121,12 +125,12 @@ note_switch() {
     esac
     shift
   done
-  top="$(tree_of "$d")"; [ -n "$top" ] || return 0
   if [ -z "$new$detach" ] && [ "$sub" = checkout ]; then
     # More than one name, or a name that is no branch, restores files instead of switching.
     [ "$n" -eq 1 ] || return 0
-    is_default "$to" || git -C "$d" show-ref -q --verify "refs/heads/$to" || return 0
+    [ -z "$to" ] || is_default "$to" || git -C "$d" show-ref -q --verify "refs/heads/$to" || return 0
   fi
+  switched="$switched$top|"
   moved="${moved//"|$top|"/|}"
   [ -z "$detach" ] && is_default "$to" && moved="$moved$top|"
 }
@@ -216,8 +220,8 @@ check_git() {
       shift
       while [ $# -gt 0 ]; do
         case "$1" in
-          *\>|*\<) shift ;;
-          *\>*|*\<*) ;;
+          -o|--push-option|--receive-pack|--exec|*\>|*\<) shift ;;
+          -*|*\>*|*\<*) ;;
           +*|:?*) block "force pushes and remote deletes are not allowed. Push a normal commit to your own branch." ;;
           *)
             a="${1##*:}"; a="${a#refs/}"; a="${a#heads/}"
