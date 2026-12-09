@@ -21,65 +21,65 @@ fi
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
 block() { echo "BLOCKED: $1" >&2; exit 2; }
 
-# A command starts at the beginning of a line or after ; & | ( so quoted text
-# (commit messages, PR bodies) is not mistaken for a command.
-S='(^|[;&|(])[[:space:]]*'
-V="(\"[^\"]*\"|'[^']*'|[^[:space:]]+)"
-G="${S}git([[:space:]]+(-C|-c)[[:space:]]+$V|[[:space:]]+--[a-z-]+=[^[:space:]]+)*[[:space:]]+"
-has() { printf '%s\n' "$cmd" | grep -Eq -- "$1"; }
-
 def="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')"
 
-if has "${G}push"; then
-  has "${G}push[^;&|]*(--force|--mirror|--delete|[[:space:]]-[a-zA-Z]*f[a-zA-Z]*([[:space:]]|\$)|[[:space:]]\+[^[:space:]]|[[:space:]]:[^[:space:]])" \
-    && block "force pushes and remote deletes are not allowed. Push a normal commit to your own branch."
-  names="main|master${def:+|$def}"
-  has "${G}push[^;&|]*[[:space:]:/+]($names)([[:space:];&|]|\$)" \
-    && block "never push to the default branch. Push your feature branch and open a pull request."
-fi
-
-has "${G}reset[^;&|]*--hard"            && block "git reset --hard discards work. Ask the user."
-has "${G}clean[^;&|]*[[:space:]]-[a-zA-Z]*f" && block "git clean -f deletes untracked files. Ask the user."
-has "${G}(commit|push|merge|rebase)[^;&|]*--no-verify" && block "do not skip hooks (--no-verify)."
-has "${S}gh[[:space:]]+repo[[:space:]]+delete" && block "deleting a repository is not allowed."
-has "${S}gh[[:space:]]+pr[[:space:]]+merge[^;&|]*--admin" && block "--admin bypasses the merge rules. Not allowed."
-has "${S}gh[[:space:]]+api[^;&|]*(-X|--method)[[:space:]]*DELETE" && block "deleting through the API is not allowed. Ask the user."
-if has "${S}gh[[:space:]]+api[^;&|]*(protection|rulesets)"; then
-  has "${S}gh[[:space:]]+api[^;&|]*(-X|--method|--input|--field|--raw-field|[[:space:]]-[fF][[:space:]])" \
-    && block "changing branch rules through the API is not allowed. Ask the user."
-fi
-
-# The checks below need real words, not patterns. Split the command into one line per
-# simple command, words separated by \037, quotes removed, heredoc bodies skipped.
+# Only commands that would run are checked, never text that merely names one. Split the
+# command into one line per simple command, words separated by \037, quotes removed.
+# $(...) and backticks run even inside double quotes, so their commands are listed too.
+# A heredoc body is skipped; with an unquoted tag only its substitutions run.
 segments="$(printf '%s\n' "$cmd" | awk '
   function word() { if (got) line = line (n++ ? "\037" : "") w; w = ""; got = 0 }
   function seg()  { word(); if (n) print line; line = ""; n = 0 }
+  # A substitution is listed first, between "(" and ")", then the command around it resumes.
+  function enter(end) {
+    top++; Q[top] = q; W[top] = w "$"; LN[top] = line; N[top] = n; P[top] = depth; C[top] = end
+    q = ""; w = ""; got = 0; line = ""; n = 0; depth = 0
+    print "("
+  }
+  function leave() {
+    seg(); print ")"
+    q = Q[top]; w = W[top]; got = 1; line = LN[top]; n = N[top]; depth = P[top]; top--
+  }
   { L[NR] = $0 }
   END {
-    # Drop heredoc bodies. A "<<" with no closing line is ordinary text.
+    # A "<<" with no closing line is ordinary text. An unquoted body becomes the argument
+    # of ":", between \036 marks, which quote like " but treat a " as text.
     for (r = 1; r <= NR; r++) {
       text = text L[r] "\n"
       if (!match(L[r], /(^|[^<])<<-?[ \t]*[\\"\047]?[A-Za-z_][A-Za-z0-9_]*/)) continue
-      tag = substr(L[r], RSTART, RLENGTH); sub(/^.*<<-?[ \t]*[\\"\047]?/, "", tag)
-      for (e = r + 1; e <= NR; e++) { l = L[e]; sub(/^\t+/, "", l); if (l == tag) { r = e; break } }
+      tag = substr(L[r], RSTART, RLENGTH); quoted = (tag ~ /<<-?[ \t]*[\\"\047]/)
+      sub(/^.*<<-?[ \t]*[\\"\047]?/, "", tag)
+      for (e = r + 1; e <= NR; e++) { l = L[e]; sub(/^\t+/, "", l); if (l == tag) break }
+      if (e > NR) continue
+      if (!quoted) {
+        text = text ": \036"
+        for (r++; r < e; r++) text = text L[r] "\n"
+        text = text "\036\n"
+      }
+      r = e
     }
     len = length(text)
     for (i = 1; i <= len; i++) {
       c = substr(text, i, 1)
-      if (q != "") {
+      if (q == "\047") { if (c == q) q = ""; else w = w (c == "\n" ? " " : c) }
+      else if (c == "$" && substr(text, i + 1, 1) == "(") { i++; enter(")") }
+      else if (c == "`") { if (q == "" && top && C[top] == "`") leave(); else enter("`") }
+      else if (q != "") {
         if (c == q) q = ""
-        else if (c == "\\" && q == "\"") w = w substr(text, ++i, 1)
+        else if (c == "\\") w = w substr(text, ++i, 1)
         else w = w (c == "\n" ? " " : c)
       }
-      else if (c == "\"" || c == "\047") { q = c; got = 1 }
+      else if (c == "\"" || c == "\047" || c == "\036") { q = c; got = 1 }
       else if (c == "\\") { d = substr(text, ++i, 1); if (d != "\n") { w = w d; got = 1 } }
       else if (c == "#" && !got) { while (i < len && substr(text, i + 1, 1) != "\n") i++ }
       else if (c == " " || c == "\t") word()
       else if (c == "&" && (substr(text, i - 1, 1) == ">" || substr(text, i + 1, 1) == ">")) { w = w c; got = 1 }
-      else if (c == "(" || c == ")") { seg(); print c }
+      else if (c == "(") { depth++; seg(); print c }
+      else if (c == ")") { if (top && C[top] == ")" && !depth) leave(); else { depth--; seg(); print c } }
       else if (c == ";" || c == "&" || c == "|" || c == "\n") seg()
       else { w = w c; got = 1 }
     }
+    while (top) leave()
     seg()
   }')"
 
@@ -175,7 +175,7 @@ check_commit_flags() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --) return 0 ;;
-      --no-verify) block "do not skip hooks (--no-verify)." ;;
+      --no-verify*) block "do not skip hooks (--no-verify)." ;;
       --message|--file|--reuse-message|--reedit-message|--template|--author|--date|--fixup|--squash|--trailer|--cleanup) shift ;;
       --*) ;;
       -*)
@@ -207,10 +207,33 @@ check_git() {
   local sub="${1-}"; shift
   case "$sub" in
     commit) check_commit_flags "$@"; check_branch "$d" ;;
+    reset)
+      for a in "$@"; do
+        case "$a" in --hard*) block "git reset --hard discards work. Ask the user." ;; esac
+      done ;;
+    clean)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --) break ;;
+          -e|--exclude) shift ;;
+          -e?*) ;;
+          --force*) block "git clean -f deletes untracked files. Ask the user." ;;
+          --*) ;;
+          -*f*) block "git clean -f deletes untracked files. Ask the user." ;;
+        esac
+        shift
+      done ;;
+    merge|rebase)
+      for a in "$@"; do
+        case "$a" in --no-verify*) block "do not skip hooks (--no-verify)." ;; esac
+      done ;;
     push)
       local names=()
       while [ $# -gt 0 ]; do
+        [[ $1 =~ ^(--(force|mirror|delete)|-[a-zA-Z46]*f) ]] \
+          && block "force pushes and remote deletes are not allowed. Push a normal commit to your own branch."
         case "$1" in
+          --no-verify*) block "do not skip hooks (--no-verify)." ;;
           --repo=*) remote="${1#*=}" ;;
           --repo) remote="${2-}"; shift ;;
           -o|--push-option|--receive-pack|--exec|*\>|*\<) shift ;;
@@ -251,9 +274,27 @@ check_git() {
   esac
 }
 
+# No deletes through the API, and no writes to branch rules.
+check_api() {
+  local a m prev="" write="" rules=""
+  for a in "$@"; do
+    case "$a" in *protection*|*rulesets*) rules=1 ;; esac
+    m=""
+    case "$prev" in -X|--method) m="$a" ;; esac
+    case "$a" in
+      -X?*) m="${a#-X}"; m="${m#=}"; write=1 ;;
+      --method=*) m="${a#*=}"; write=1 ;;
+      -X|--method|--input|--input=*|--field|--field=*|--raw-field|--raw-field=*|-[fF]*) write=1 ;;
+    esac
+    [[ $m == [Dd][Ee][Ll][Ee][Tt][Ee]* ]] && block "deleting through the API is not allowed. Ask the user."
+    prev="$a"
+  done
+  [ -n "$rules" ] && [ -n "$write" ] && block "changing branch rules through the API is not allowed. Ask the user."
+}
+
 # Only origin is a target, and a merge needs a recorded review and green checks.
 check_gh() {
-  local repo="" args=()
+  local repo="" args=() all=("$@")
   while [ $# -gt 0 ]; do
     case "$1" in
       -R|--repo) repo="${2-}"; shift ;;
@@ -270,6 +311,8 @@ check_gh() {
     esac
     shift
   done
+  [ "${args[0]-} ${args[1]-}" = "repo delete" ] && block "deleting a repository is not allowed."
+  [ "${args[0]-}" = api ] && check_api "${all[@]}"
   [[ "${args[0]-}" =~ ^(pr|issue)$ && "${args[1]-}" =~ ^(create|comment|edit|close|reopen|merge|ready)$ ]] || return 0
   if [ -n "$repo" ]; then
     [ "${repo#github.com/}" = "$slug" ] || block "target repo '$repo' is not origin ($slug). Nothing is sent upstream unless the user does it by hand."
