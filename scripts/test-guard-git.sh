@@ -5,19 +5,35 @@ guard="$here/../.claude/hooks/guard-git.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 git init -q -b main "$tmp/r" && git -C "$tmp/r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$tmp/r" remote add origin https://github.com/me/proj.git
+# A gh that logs its calls: the pull request is reviewed and green, in any repository.
+mkdir "$tmp/bin"
+cat >"$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$GH_LOG"
+case "$*" in
+  "repo view"*) echo false ;;
+  *headRefOid*) echo abc1234 ;;
+  "pr diff"*) echo a.md ;;
+esac
+STUB
+chmod +x "$tmp/bin/gh"
+export PATH="$tmp/bin:$PATH" GH_LOG="$tmp/gh.log"
 fails=0
 
-# run_guard <branch> <command>: exit code of the guard with the repo on <branch>
+# run_guard <branch> <command>: runs the guard with the repo on <branch>
 run_guard() {
   git -C "$tmp/r" switch -q "$1" 2>/dev/null || git -C "$tmp/r" switch -qc "$1"
   python3 -I -c 'import json,sys; print(json.dumps({"tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$2" "$tmp/r" \
-    | CLAUDE_PROJECT_DIR="$tmp/r" bash "$guard" >/dev/null 2>&1
+    | CLAUDE_PROJECT_DIR="$tmp/r" bash "$guard" >"$tmp/out" 2>/dev/null
 }
-# expect <label> <branch> <blocked|allowed> <command>
+# expect <label> <branch> <blocked|allowed|ask> <command>
 expect() {
-  local rc want=0; run_guard "$2" "$4"; rc=$?
-  [ "$3" = blocked ] && want=2
-  if [ "$rc" -eq "$want" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $rc, wanted $want)"; fails=$((fails + 1)); fi
+  local rc got=allowed; run_guard "$2" "$4"; rc=$?
+  grep -q '"permissionDecision":"ask"' "$tmp/out" && got=ask
+  [ "$rc" -eq 0 ] || got="exit $rc"
+  [ "$rc" -eq 2 ] && got=blocked
+  if [ "$got" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 ($got, wanted $3)"; fails=$((fails + 1)); fi
 }
 
 expect "find -exec commit on main"       main blocked 'find . -maxdepth 0 -exec git commit -m x \;'
@@ -58,5 +74,31 @@ expect "rebase in between"               main blocked 'git switch -c y2 && git r
 expect "parentheses"                     main blocked 'git switch -c y3 && (git switch -q @{-1}) && git commit -m y'
 expect "text after the heredoc"          main blocked $'git switch -c y4 && git commit -m "$(cat <<\'EOF\'\nm\nEOF\n)"; git commit -m b'
 expect "commit on main stays blocked"    main blocked 'git commit -m y'
+
+expect "own other repo: issue create"        feat ask     'gh issue create -R me/other --title t --body b'
+expect "own other repo: other spellings"     feat ask     'gh issue comment 3 --repo=github.com/Me/other --body b'
+expect "own other repo: by URL"              feat ask     'gh issue comment https://github.com/me/other/issues/3 --body b'
+expect "own other repo: close"               feat ask     'gh pr close 3 -Rme/other'
+expect "own other repo: read is free"        feat allowed 'gh issue list -R me/other'
+expect "origin needs no approval"            feat allowed 'gh issue create -R me/proj --title t --body b'
+expect "someone else's repo"                 feat blocked 'gh issue create -R them/proj --title t --body b'
+expect "someone else's URL"                  feat blocked 'gh pr comment https://github.com/them/proj/pull/3 --body b'
+expect "URL disagrees with -R"               feat blocked 'gh pr comment https://github.com/them/proj/pull/3 -R me/other --body b'
+expect "other host"                          feat blocked 'gh issue create -R example.com/me/other --title t'
+expect "ask does not outrank a block"        feat blocked 'gh issue create -R me/other --title t && git push --force'
+expect "other repo: merge"                   feat ask     'gh pr merge 3 -R me/other --squash'
+if grep -q "pr checks 3 -R me/other" "$tmp/gh.log"; then echo "ok   merge gate reads the target repo"; else echo "FAIL merge gate reads the target repo"; fails=$((fails + 1)); fi
+expect "issue edit: second selector"         feat blocked 'gh issue edit 12 https://github.com/them/proj/issues/13 --add-label bug'
+expect "issue edit: second selector, own"    feat ask     'gh issue edit 12 https://github.com/me/other/issues/13 --add-label bug'
+expect "close --comment before the URL"      feat blocked 'gh issue close --comment Done https://github.com/them/proj/issues/1'
+expect "close -c before the URL"             feat blocked 'gh issue close -c Done https://github.com/them/proj/issues/1'
+expect "URL inside a comment"                feat allowed 'gh issue close 1 -c "see https://github.com/them/proj/issues/1"'
+expect "slug only in the query"              feat blocked 'gh pr comment "https://github.com/them/proj/pull/1?x=/me/proj/" --body b'
+expect "origin slug on another host"         feat blocked 'gh issue close https://example.com/me/proj/issues/1'
+expect "--duplicate-of is not a selector"    feat allowed 'gh issue close 1 --duplicate-of https://github.com/them/proj/issues/2'
+expect "--duplicate-of= is not a selector"   feat allowed 'gh issue close 1 --duplicate-of=https://github.com/them/proj/issues/2'
+expect "two own repositories"                feat ask     'gh issue close 1 -R me/one && gh issue close 2 -R me/two'
+if grep -q "to: me/one me/two" "$tmp/out"; then echo "ok   prompt lists both"; else echo "FAIL prompt lists both"; fails=$((fails + 1)); fi
+expect "other repo: --admin"                 feat blocked 'gh pr merge 3 -R me/other --admin'
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
