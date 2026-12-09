@@ -154,6 +154,9 @@ join() {
 is_default() { [ -n "$1" ] && case "|main|master|$def|" in *"|$1|"*) true ;; *) false ;; esac; }
 tree_of() { git -C "$1" rev-parse --show-toplevel 2>/dev/null; }
 
+# Set once a git push has run earlier in this command: the gate would read the old head.
+pushed=""
+
 # Branch switches made earlier in this command, one "<checkout>|<branch>" each.
 switches=()
 switched_to() {
@@ -318,6 +321,7 @@ check_git() {
         a="${a##*:}"; a="${a#refs/}"; a="${a#heads/}"
         is_default "$a" && block "never push to the default branch. Push your feature branch and open a pull request."
       done
+      pushed=1
       check_branch "$d" ;;
     branch)
       for a in "$@"; do
@@ -415,6 +419,7 @@ check_gh() {
   [ "${args[0]} ${args[1]}" = "pr merge" ] || return 0
   # --help prints usage and merges nothing.
   [ -z "$help" ] || return 0
+  [ -z "$pushed" ] || block "this merges in the same command as a git push, so the review and checks would be read for the old head. Push first, wait for checks, record the review, then merge in a separate command."
 
   command -v gh >/dev/null 2>&1 || block "gh is not installed, so the merge gate cannot run."
   local head files n out rc
