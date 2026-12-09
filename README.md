@@ -15,7 +15,7 @@ A folder without a `SKILL.md` is not a skill. CI runs `scripts/check-skills.sh`,
 
 ## Install
 
-**NixOS (vexos-nix):** automatic. vexos-nix takes this repo as the `skills` flake input, and `modules/agent-skills.nix` links every skill here into `~/.claude/skills` and `~/.agents/skills`. A change here reaches a host after vexos-nix's `flake.lock` picks it up (its daily flake update, or `nix flake update skills` in a vexos-nix checkout) and the host updates and rebuilds.
+**NixOS (vexos-nix):** not wired yet. vexos-nix does not take this repo as a flake input; its `modules/agent-skills.nix` links only the skills in its own `files/agent-skills/`. Until that input exists, use the manual install below.
 
 **Anywhere else:** link the skill folder into the agent's skills directory.
 
@@ -32,4 +32,4 @@ New-Item -ItemType Junction -Path "$HOME\.claude\skills\land" -Target "$PWD\skil
 
 ## Adding a skill
 
-Add `skills/<name>/SKILL.md` through a pull request. vexos-nix picks it up without any change there. A name that is already in vexos-nix's `files/agent-skills/` fails the vexos-nix build, so pick a new one.
+Add `skills/<name>/SKILL.md` through a pull request. vexos-nix does not consume this repo yet. Some names (for example `land`) also exist in vexos-nix's `files/agent-skills/`; once this repo is wired in as an input, pick names not in that folder.
