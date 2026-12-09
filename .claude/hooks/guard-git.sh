@@ -247,12 +247,21 @@ check_commit_flags() {
   done
 }
 
+# A -c core.hooksPath=<dir> setting points git at other hooks, which skips these.
+hookspath() {
+  local k="${1%%=*}"
+  [ "${k,,}" = core.hookspath ] && block "do not skip hooks (-c core.hooksPath)."
+  return 0
+}
+
 check_git() {
   local d="$dir" a remote="" del="" force=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -C) d="$(join "$d" "${2-}")"; shift ;;
-      -c|--git-dir|--work-tree|--namespace) shift ;;
+      -c|--config-env) hookspath "${2-}"; shift ;;
+      -c?*|--config-env=*) hookspath "${1#-c}"; hookspath "${1#--config-env=}" ;;
+      --git-dir|--work-tree|--namespace) shift ;;
       -*) ;;
       *) break ;;
     esac
