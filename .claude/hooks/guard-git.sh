@@ -334,12 +334,21 @@ check_git() {
       done
       note_switch "$d" switch "$@" ;;
     checkout)
+      local f
       for a in "$@"; do
         case "$a" in
           --) break ;;
-          --force|--discard-changes) block "this discards local edits. Ask the user." ;;
+          --f*|--discard-changes) block "this discards local edits. Ask the user." ;;  # --f* covers git's shortened --force
           --*) ;;
-          -*f*) block "this discards local edits. Ask the user." ;;
+          -*) # A branch name glued to -b/-B is not flags: stop reading letters there.
+              f="${a#-}"
+              while [ -n "$f" ]; do
+                case "${f:0:1}" in
+                  f) block "this discards local edits. Ask the user." ;;
+                  b|B) break ;;
+                esac
+                f="${f:1}"
+              done ;;
         esac
       done
       check_discard checkout "$@"; note_switch "$d" checkout "$@" ;;
