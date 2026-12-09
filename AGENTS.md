@@ -8,6 +8,7 @@ Build:
 
 Test:
 - `bash scripts/test-check-skills.sh && bash scripts/check-skills.sh`
+- `bash scripts/test-guard-git.sh` (when `.claude/hooks/guard-git.sh` changes; not run by CI)
 - `node tools/grill-ui/smoke.mjs` (Node 20+; when `skills/grill-ui/` or `tools/grill-ui/` changes)
 
 Preflight (final gate): None — run Build and Test commands as the gate

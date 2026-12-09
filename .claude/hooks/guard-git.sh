@@ -166,13 +166,12 @@ switched_to() {
 
 # note_switch <dir> <switch|checkout> <args...>
 note_switch() {
-  local d="$1" sub="$2" to="" new="" detach="" track="" n=0 top; shift 2
+  local d="$1" sub="$2" to="" new="" detach="" track="" n=0 top f; shift 2
   top="$(tree_of "$d")"; [ -n "$top" ] || return 0
   while [ $# -gt 0 ]; do
     case "$1" in
-      -c|-C|-b|-B|--create|--force-create|--orphan) to="${2-}"; new=1; break ;;
       --create=*|--force-create=*|--orphan=*) to="${1#*=}"; new=1; break ;;
-      -[cCbB]?*) to="${1:2}"; new=1; break ;;
+      -c|-C|-b|-B|--create|--force-create|--orphan) to="${2-}"; new=1; break ;;
       -d|--detach) detach=1 ;;
       -t|--track|--track=*) track=1 ;;
       --) # On checkout, paths after "--" mean no switch. A redirection is not a path.
@@ -180,7 +179,17 @@ note_switch() {
       -) # The branch before the latest one, counting the switches in this command.
          to="$({ git -C "$d" rev-parse --abbrev-ref '@{-1}'; echo "$(git -C "$d" branch --show-current)"; switched_to "$top"; } 2>/dev/null | tail -n 2 | head -n 1)"
          n=$((n + 1)) ;;
-      -*) ;;
+      --*) ;;
+      -?*) # A group such as -qc <branch> or -qcx: c, C, b, B end it, with the name glued or next.
+         f="${1#-}"
+         while [ -n "$f" ]; do
+           case "${f:0:1}" in
+             c|C|b|B) to="${f:1}"; [ -n "$to" ] || to="${2-}"; new=1; break 2 ;;
+             d) detach=1 ;;
+             t) track=1 ;;
+           esac
+           f="${f:1}"
+         done ;;
       *\>|*\<) shift ;;
       *\>*|*\<*) ;;
       *) to="$1"; n=$((n + 1)) ;;
@@ -198,11 +207,35 @@ note_switch() {
   switches+=("$top|$to")
 }
 
+# On the default branch one form is let through, since its commit cannot run unless the new
+# branch was made: git switch -c <name> && [git add ... &&] git commit ...
+# Nothing else may be in the command, so nothing can move HEAD in between.
+fresh=""
+new_branch_then_commit() {
+  local text q arg args name re
+  # A quoted heredoc is the usual way to pass a long message; its body runs nothing.
+  text="$(printf '%s\n' "$1" | awk '
+    BEGIN { open = "\"$(cat <<\047EOF\047" }
+    at == 1 { if ($0 == "EOF") at = 2; next }
+    at == 2 { if (!sub(/^[ \t]*\)"/, "")) exit 1; print pre "\047\047" $0; at = 0; next }
+    length($0) >= length(open) && substr($0, length($0) - length(open) + 1) == open {
+      pre = substr($0, 1, length($0) - length(open)); at = 1; next }
+    { print }
+    END { if (at) exit 1 }')" || return 1
+  q="'[^']*'|\"[^\"\$\`\\]*\""
+  arg="([^][:space:];&|()<>\$\`\\\"'#]|$q)+"
+  args="([[:blank:]]+$arg)*"
+  name='[A-Za-z0-9][A-Za-z0-9._/-]*'
+  re="^[[:blank:]]*git (switch -q?c|switch -q -c|checkout -q?b) ($name) && (git add$args && )*git commit$args[[:blank:]]*$"
+  [[ $text =~ $re ]] && ! is_default "${BASH_REMATCH[2]}"
+}
+
 # Blocks when <dir> is a checkout of this repository that is on the default branch.
 check_branch() {
   [ -d "$1" ] || block "cannot tell which directory this runs in ($1). Use a literal path: git -C <path> ..."
   [ "$(repo_id "$1")" = "$this_repo" ] || return 0
   is_default "$(switched_to "$(tree_of "$1")" | tail -n 1)" && block "this commits or pushes after switching to the default branch. Use a feature branch."
+  [ -n "$fresh" ] && return 0
   local cur; cur="$(git -C "$1" branch --show-current 2>/dev/null)"
   is_default "$cur" && block "you are on the default branch ($cur). Create a feature branch first (git switch -c <type>/<short-name>)."
   return 0
@@ -526,6 +559,52 @@ run() {
           esac
         done
         [ "${rest[0]-}" = - ] && rest=("${rest[@]:1}") ;;
+      busybox) rest=("$@") ;;
+      find)
+        # Each -exec, -execdir, -ok or -okdir runs a command, up to ";" or "+".
+        local sub=() inx="" from="$dir"
+        for a in "$@"; do
+          if [ -n "$inx" ]; then
+            case "$a" in
+              ";"|"+") run "${sub[@]}"; dir="$from"; sub=(); inx="" ;;
+              *) sub+=("$a") ;;
+            esac
+          else
+            case "$a" in -exec|-execdir|-ok|-okdir) inx=1 ;; esac
+          fi
+        done
+        [ -z "$inx" ] || [ ${#sub[@]} -eq 0 ] || { run "${sub[@]}"; dir="$from"; }
+        break ;;
+      watch)
+        # watch runs its words as one shell command, or with -x as they are.
+        skip_opts nqs "--interval --equexit --shotsdir" "$@"
+        for a in "${@:1:$#-${#rest[@]}}"; do
+          case "$a" in --exec|-[!-]*x*|-x*) set -- "${rest[@]}"; continue 2 ;; esac
+        done
+        walk_apart "${rest[*]}"; break ;;
+      parallel)
+        # -l and --max-lines take a value only when a number follows.
+        local plain=() prev=""
+        for a in "$@"; do
+          case "$prev" in -l|--max-lines) [[ $a =~ ^[0-9]+$ ]] && { prev=""; continue; } ;; esac
+          plain+=("$a"); prev="$a"
+        done
+        set -- "${plain[@]}"
+        skip_opts jSaNnLIEdsPCWH "--jobs --sshlogin --sshloginfile --arg-file --max-args --max-replace-args --delimiter --results --joblog --colsep --header --tagstring --workdir --tmpdir --retries --timeout --halt --load --memfree --replace --eof --shell" "$@"
+        # The command ends where the argument list starts.
+        local cmdw=() jobs=() list=""
+        for a in "${rest[@]}"; do
+          case "$a" in
+            :::|:::+) list=args ;;
+            ::::|::::+) list=files ;;
+            *) case "$list" in "") cmdw+=("$a") ;; args) jobs+=("$a") ;; esac ;;
+          esac
+        done
+        if [ ${#cmdw[@]} -gt 0 ]; then walk_apart "${cmdw[*]}"
+        # With no command, each argument after ":::" is one.
+        elif [ -n "$list" ]; then for a in "${jobs[@]}"; do walk_apart "$a"; done
+        else for a in "${feed[@]}"; do walk_apart "$a"; done; fi
+        break ;;
       timeout) skip_opts ks "--kill-after --signal" "$@"; rest=("${rest[@]:1}") ;;
       nice) skip_opts n "--adjustment" "$@" ;;
       stdbuf) skip_opts ioe "--input --output --error" "$@" ;;
@@ -584,5 +663,6 @@ walk() {
 
 dir="${cwd:-$PWD}"
 stack=()
+new_branch_then_commit "$cmd" && fresh=1
 walk "$cmd"
 exit 0
