@@ -10,6 +10,7 @@ A folder without a `SKILL.md` is not a skill. CI runs `scripts/check-skills.sh`,
 
 | Skill | What it does |
 |-------|--------------|
+| [`grill-ui`](skills/grill-ui/SKILL.md) | Matt Pocock's grilling interview on a local browser page instead of in chat ([details](tools/grill-ui/README.md)) |
 | [`land`](skills/land/SKILL.md) | Steps and rules for landing a Tier 2 or 3 change, from research to merged pull request |
 
 ## Install

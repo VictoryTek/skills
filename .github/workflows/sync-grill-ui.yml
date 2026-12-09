@@ -1,0 +1,83 @@
+# Keeps skills/grill-ui/ui/ in step with jasonku09/grill-with-ui. Weekly, or run it by hand from the Actions tab.
+# Updates arrive as a pull request, never a direct push to main, and only if the smoke test passes
+# against the new files. (A PR opened with GITHUB_TOKEN does not trigger other workflows, so this
+# job runs the test itself.) If the sync or the test fails, an issue is opened instead.
+name: sync-grill-ui
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream branch, tag or commit to sync from"
+        default: main
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  UPSTREAM_REF: ${{ inputs.ref || 'main' }}
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Sync ui/ from upstream and re-apply the overlay
+        id: sync
+        run: |
+          ui=skills/grill-ui/ui
+          old="$(cat $ui/UPSTREAM_COMMIT)"
+          tools/grill-ui/sync-upstream.sh "$UPSTREAM_REF"
+          new="$(cat $ui/UPSTREAM_COMMIT)"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          # Only files we ship count. A new upstream commit that touches none of them is noise.
+          if git diff --quiet -- $ui/server.mjs $ui/page.html $ui/markdown.mjs $ui/LICENSE.grill-with-ui; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            git checkout -- $ui/UPSTREAM_COMMIT
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Smoke test the new files
+        if: steps.sync.outputs.changed == 'true'
+        run: node tools/grill-ui/smoke.mjs
+
+      - name: Open or update the pull request
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          OLD: ${{ steps.sync.outputs.old }}
+          NEW: ${{ steps.sync.outputs.new }}
+        run: |
+          branch="sync/grill-ui-upstream"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add skills/grill-ui/ui
+          git commit -m "chore(grill-ui): sync UI from upstream ${NEW:0:7}"
+          git push --force origin "$branch"
+          body="Upstream UI changes, overlay re-applied, smoke test passed.
+
+          Upstream diff: https://github.com/jasonku09/grill-with-ui/compare/${OLD}...${NEW}
+
+          Before merging, skim that diff for anything that changes the page protocol (\`state.json\` fields, send actions): skills/grill-ui/SKILL.md describes it."
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number')" ]; then
+            gh pr create --head "$branch" --base main --title "chore(grill-ui): sync UI from upstream ${NEW:0:7}" --body "$body"
+          else
+            echo "A sync PR is already open; the branch was updated in place."
+          fi
+
+      - name: Open an issue if the sync or its test failed
+        if: failure()
+        run: |
+          title="grill-ui upstream sync failed"
+          if [ -z "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')" ]; then
+            gh issue create --title "$title" --body "The sync-grill-ui workflow failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          Most likely upstream changed text around a patch point in \`tools/grill-ui/apply-overlay.mjs\`, or changed the page protocol so \`tools/grill-ui/smoke.mjs\` no longer passes. Fix the overlay or the test, then run the workflow again."
+          fi
