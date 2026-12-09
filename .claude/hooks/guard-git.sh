@@ -297,7 +297,7 @@ check_git() {
           && block "force pushes and remote deletes are not allowed. Push a normal commit to your own branch."
         case "$1" in
           --no-veri*) block "do not skip hooks (--no-verify)." ;;
-          --al*|--br*) block "git push --all pushes every branch, the default branch too. Push your feature branch by name." ;;
+          --al*|--b*) block "git push --all pushes every branch, the default branch too. Push your feature branch by name." ;;
           --repo=*) remote="${1#*=}" ;;
           --repo) remote="${2-}"; shift ;;
           -o|--push-option|--receive-pack|--exec|*\>|*\<) shift ;;
@@ -312,7 +312,7 @@ check_git() {
       # The refspecs, with quotes removed.
       for a in "${names[@]:1}"; do
         case "$a" in
-          +*|:?*) block "force pushes and remote deletes are not allowed. Push a normal commit to your own branch." ;;
+          +*|:|:?*) block "force pushes and remote deletes are not allowed. Push a normal commit to your own branch." ;;
         esac
         [[ $a == *[\*\?\[]* ]] && block "a wildcard refspec can push the default branch. Name your feature branch."
         a="${a##*:}"; a="${a#refs/}"; a="${a#heads/}"
