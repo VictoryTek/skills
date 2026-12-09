@@ -149,4 +149,34 @@ expect "switch --discard-changes"            feat blocked 'git switch --discard-
 expect "switch --force-create"               feat allowed 'git switch --force-create z2'
 expect "switch --detach"                     feat allowed 'git switch --detach main'
 
+for sub in cherry-pick revert; do
+  expect "$sub on main"                      main blocked "git $sub abc"
+  expect "$sub -C . on main"                 main blocked "git -C . $sub abc"
+  expect "$sub --continue on main"           main blocked "git $sub --continue"
+  expect "$sub --skip on main"               main blocked "git $sub --skip"
+  expect "$sub on a feature branch"          feat allowed "git $sub abc"
+  expect "$sub --abort on main"              main allowed "git $sub --abort"
+  expect "$sub --quit on main"               main allowed "git $sub --quit"
+  expect "$sub -n on main"                   main allowed "git $sub -n abc"
+  expect "$sub grouped -n on main"           main allowed "git $sub -en abc"
+  expect "$sub --no-commit on main"          main allowed "git $sub --no-commit abc"
+  expect "$sub -Xn is a value"               main blocked "git $sub -Xn abc"
+  expect "$sub --strategy-option -n value"   main blocked "git $sub --strategy-option -n abc"
+  expect "$sub -s is signoff, -n counts"     main allowed "git $sub -s -n abc"
+done
+expect "cherry-pick after switching to main" feat blocked 'git switch -q main && git cherry-pick abc'
+
+expect "merge on main"                       main blocked 'git merge feat'
+expect "merge --no-ff on main"               main blocked 'git merge --no-ff feat'
+expect "merge --continue on main"            main blocked 'git merge --continue'
+expect "merge -n is --no-stat"               main blocked 'git merge -n feat'
+expect "merge -m value is not a flag"        main blocked 'git merge -m --ff-only feat'
+expect "merge on a feature branch"           feat allowed 'git merge main'
+expect "merge --ff-only on main"             main allowed 'git merge --ff-only origin/main'
+expect "merge --abort on main"               main allowed 'git merge --abort'
+expect "merge --quit on main"                main allowed 'git merge --quit'
+expect "merge --no-commit on main"           main allowed 'git merge --no-commit feat'
+expect "merge --squash on main"              main allowed 'git merge --squash feat'
+expect "pull on main"                        main allowed 'git pull'
+
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
