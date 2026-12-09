@@ -94,6 +94,9 @@ expect "close --comment before the URL"      feat blocked 'gh issue close --comm
 expect "close -c before the URL"             feat blocked 'gh issue close -c Done https://github.com/them/proj/issues/1'
 expect "URL inside a comment"                feat allowed 'gh issue close 1 -c "see https://github.com/them/proj/issues/1"'
 expect "slug only in the query"              feat blocked 'gh pr comment "https://github.com/them/proj/pull/1?x=/me/proj/" --body b'
+expect "origin slug on another host"         feat blocked 'gh issue close https://example.com/me/proj/issues/1'
+expect "--duplicate-of is not a selector"    feat allowed 'gh issue close 1 --duplicate-of https://github.com/them/proj/issues/2'
+expect "--duplicate-of= is not a selector"   feat allowed 'gh issue close 1 --duplicate-of=https://github.com/them/proj/issues/2'
 expect "two own repositories"                feat ask     'gh issue close 1 -R me/one && gh issue close 2 -R me/two'
 if grep -q "to: me/one me/two" "$tmp/out"; then echo "ok   prompt lists both"; else echo "FAIL prompt lists both"; fails=$((fails + 1)); fi
 expect "other repo: --admin"                 feat blocked 'gh pr merge 3 -R me/other --admin'

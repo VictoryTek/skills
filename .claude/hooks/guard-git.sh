@@ -139,6 +139,7 @@ split_cmd() { printf '%s\n' "$1" | awk '
 
 origin_url="$(git remote get-url origin 2>/dev/null)"
 slug="$(printf '%s' "$origin_url" | sed -E 's#^(git@[^:]+:|https?://[^/]+/|ssh://[^/]+/)##; s#\.git$##')"
+origin_host="$(printf '%s' "$origin_url" | sed -E 's#^([a-z+]+://)?([^@/]*@)?##; s#[:/].*##')"
 repo_id() { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null; }
 this_repo="$(repo_id .)"
 
@@ -438,7 +439,7 @@ check_gh() {
       --admin|--admin=*) block "--admin bypasses the merge rules. Not allowed." ;;
       --help|-h) help=1 ;;
       --help=*|-h=*) help="" ;; # a later =false turns help off, so the gate must run
-      --body|--body-file|--subject|--title|--author-email|--match-head-commit|--comment|--reason|-c) shift ;;
+      --body|--body-file|--subject|--title|--author-email|--match-head-commit|--comment|--reason|-c|--duplicate-of) shift ;;
       --*) ;;
       -*[bFtAc]) shift ;;
       -*) ;;
@@ -461,7 +462,7 @@ check_gh() {
     [[ $a == *://* && $a != *[[:space:]]* ]] || continue
     [[ $a =~ ^https?://([^/]+)/([^/?#]+/[^/?#]+) ]] || block "cannot read the repository in '$a'."
     named="${BASH_REMATCH[2]}"
-    [ "${BASH_REMATCH[1]}" = github.com ] || [ "${named,,}" = "${slug,,}" ] || block "'$a' is not in origin ($slug)."
+    [ "${BASH_REMATCH[1]}" = github.com ] || [ "${BASH_REMATCH[1],,} ${named,,}" = "${origin_host,,} ${slug,,}" ] || block "'$a' is not in origin ($slug)."
     [ -z "$repo" ] || [ "${target,,}" = "${named,,}" ] || block "-R '$repo' and '$a' name different repositories."
     check_target "$named"
     url="$named"
