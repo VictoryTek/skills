@@ -297,6 +297,7 @@ check_git() {
           && block "force pushes and remote deletes are not allowed. Push a normal commit to your own branch."
         case "$1" in
           --no-veri*) block "do not skip hooks (--no-verify)." ;;
+          --all|--branches) block "git push --all pushes every branch, the default branch too. Push your feature branch by name." ;;
           --repo=*) remote="${1#*=}" ;;
           --repo) remote="${2-}"; shift ;;
           -o|--push-option|--receive-pack|--exec|*\>|*\<) shift ;;
