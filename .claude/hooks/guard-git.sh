@@ -412,7 +412,7 @@ check_git() {
     switch)
       for a in "$@"; do
         case "$a" in
-          --force|--discard-changes) block "this discards local edits. Ask the user." ;;
+          --force|--di*) block "this discards local edits. Ask the user." ;;  # --di* covers git's shortened --discard-changes
           --*) ;;
           -*) has_force_flag "$a" cC && block "this discards local edits. Ask the user." ;;
         esac
