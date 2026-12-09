@@ -101,4 +101,14 @@ expect "two own repositories"                feat ask     'gh issue close 1 -R m
 if grep -q "to: me/one me/two" "$tmp/out"; then echo "ok   prompt lists both"; else echo "FAIL prompt lists both"; fails=$((fails + 1)); fi
 expect "other repo: --admin"                 feat blocked 'gh pr merge 3 -R me/other --admin'
 
+expect "pull --no-verify"                    feat blocked 'git pull --no-verify'
+expect "pull --no-veri"                      feat blocked 'git pull --no-veri origin feat'
+expect "pull --rebase --no-verify"           feat blocked 'git pull --rebase --no-verify'
+expect "pull --no-verify after -C"           feat blocked 'git -C . pull --no-verify'
+expect "merge --no-verify"                   feat blocked 'git merge --no-verify x'
+expect "pull"                                feat allowed 'git pull'
+expect "pull --no-verbose"                   feat allowed 'git pull --no-verbose'
+expect "pull --no-verify-signatures"         feat allowed 'git pull --no-verify-signatures'
+expect "merge --no-verify-signatures"        feat allowed 'git merge --no-verify-signatures x'
+
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
