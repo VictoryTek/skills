@@ -88,6 +88,14 @@ expect "other host"                          feat blocked 'gh issue create -R ex
 expect "ask does not outrank a block"        feat blocked 'gh issue create -R me/other --title t && git push --force'
 expect "other repo: merge"                   feat ask     'gh pr merge 3 -R me/other --squash'
 if grep -q "pr checks 3 -R me/other" "$tmp/gh.log"; then echo "ok   merge gate reads the target repo"; else echo "FAIL merge gate reads the target repo"; fails=$((fails + 1)); fi
+expect "issue edit: second selector"         feat blocked 'gh issue edit 12 https://github.com/them/proj/issues/13 --add-label bug'
+expect "issue edit: second selector, own"    feat ask     'gh issue edit 12 https://github.com/me/other/issues/13 --add-label bug'
+expect "close --comment before the URL"      feat blocked 'gh issue close --comment Done https://github.com/them/proj/issues/1'
+expect "close -c before the URL"             feat blocked 'gh issue close -c Done https://github.com/them/proj/issues/1'
+expect "URL inside a comment"                feat allowed 'gh issue close 1 -c "see https://github.com/them/proj/issues/1"'
+expect "slug only in the query"              feat blocked 'gh pr comment "https://github.com/them/proj/pull/1?x=/me/proj/" --body b'
+expect "two own repositories"                feat ask     'gh issue close 1 -R me/one && gh issue close 2 -R me/two'
+if grep -q "to: me/one me/two" "$tmp/out"; then echo "ok   prompt lists both"; else echo "FAIL prompt lists both"; fails=$((fails + 1)); fi
 expect "other repo: --admin"                 feat blocked 'gh pr merge 3 -R me/other --admin'
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
