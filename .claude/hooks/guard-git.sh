@@ -110,6 +110,7 @@ note_switch() {
     case "$1" in
       -c|-C|-b|-B|--create|--force-create|--orphan) to="${2-}"; new=1; break ;;
       --create=*|--force-create=*|--orphan=*) to="${1#*=}"; new=1; break ;;
+      -[cCbB]?*) to="${1:2}"; new=1; break ;;
       -d|--detach) detach=1 ;;
       --) [ "$sub" = checkout ] && return 0 ;;
       -) to="$(git -C "$d" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)"; n=$((n + 1)) ;;
@@ -148,7 +149,7 @@ check_discard() {
       .|./|:/) all=1 ;;
       --staged) staged=1 ;;
       --worktree) tree=1 ;;
-      --*) ;;
+      --*|-s?*) ;;  # -s<tree>: the rest is a ref name, not flags
       -*) [[ $a == *S* ]] && staged=1; [[ $a == *W* ]] && tree=1 ;;
     esac
   done
