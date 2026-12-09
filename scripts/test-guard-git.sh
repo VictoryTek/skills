@@ -30,6 +30,8 @@ expect "watch commit on main"            main blocked 'watch -n 5 git commit -m 
 expect "watch echo is fine"              main allowed 'watch -n 5 echo hi'
 expect "parallel commit on main"         main blocked 'parallel -j2 git commit -m x ::: a b'
 expect "parallel from stdin"             main blocked 'echo "git commit -m x" | parallel'
+expect "parallel -l 2 commit"               main blocked 'parallel -l 2 git commit -m x ::: a'
+expect "parallel --max-lines commit"        main blocked 'parallel --max-lines git commit -m x ::: a'
 expect "parallel -M and -l commit"         main blocked 'parallel -M -l git commit -m x ::: a'
 expect "parallel inline commands"          main blocked "parallel ::: 'git commit -m x'"
 expect "watch -x sh -c commit"           main blocked "watch -x sh -c 'git commit -m x'"

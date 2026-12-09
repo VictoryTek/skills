@@ -583,7 +583,14 @@ run() {
         done
         walk_apart "${rest[*]}"; break ;;
       parallel)
-        skip_opts jSaNnLIEdsPCWH "--jobs --sshlogin --sshloginfile --arg-file --max-args --max-lines --max-replace-args --delimiter --results --joblog --colsep --header --tagstring --workdir --tmpdir --retries --timeout --halt --load --memfree --replace --eof --shell" "$@"
+        # -l and --max-lines take a value only when a number follows.
+        local plain=() prev=""
+        for a in "$@"; do
+          case "$prev" in -l|--max-lines) [[ $a =~ ^[0-9]+$ ]] && { prev=""; continue; } ;; esac
+          plain+=("$a"); prev="$a"
+        done
+        set -- "${plain[@]}"
+        skip_opts jSaNnLIEdsPCWH "--jobs --sshlogin --sshloginfile --arg-file --max-args --max-replace-args --delimiter --results --joblog --colsep --header --tagstring --workdir --tmpdir --retries --timeout --halt --load --memfree --replace --eof --shell" "$@"
         # The command ends where the argument list starts.
         local cmdw=() jobs=() list=""
         for a in "${rest[@]}"; do
