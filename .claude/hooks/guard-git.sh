@@ -26,32 +26,43 @@ def="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^o
 # Only commands that would run are checked, never text that merely names one. Split the
 # command into one line per simple command, words separated by \037, quotes removed.
 # $(...) and backticks run even inside double quotes, so their commands are listed too.
-# A heredoc body is skipped; with an unquoted tag only its substitutions run.
-segments="$(printf '%s\n' "$cmd" | awk '
-  function word() { if (got) line = line (n++ ? "\037" : "") w; w = ""; got = 0 }
+# A heredoc body is skipped; with an unquoted tag only its substitutions run. A pipe is
+# listed as "|". A body on a line that names a shell is also listed whole, after \002.
+# A newline inside a word is written \035.
+split_cmd() { printf '%s\n' "$1" | awk '
+  function word() {
+    if (got) {
+      # Counts the case statements open here: their patterns end with ")".
+      if (!quoted && (!n || line ~ /^((then|do|else|if|elif|while|until|\{|!)(\037|$))+$/)) {
+        if (w == "case") CD[top, ++cases] = depth; else if (w == "esac" && cases) cases--
+      }
+    }
+    if (got) { line = line (n++ ? "\037" : "") w; if (w ~ /(^|\/)(bash|sh|zsh|dash|ksh|mksh|ash)$/) shell = 1 }
+    w = ""; got = 0; quoted = 0
+  }
   function seg()  { word(); if (n) print line; line = ""; n = 0 }
   # A substitution is listed first, between "(" and ")", then the command around it resumes.
   function enter(end) {
-    top++; Q[top] = q; W[top] = w "$"; LN[top] = line; N[top] = n; P[top] = depth; C[top] = end
-    q = ""; w = ""; got = 0; line = ""; n = 0; depth = 0
+    top++; Q[top] = q; W[top] = w "$"; LN[top] = line; N[top] = n; P[top] = depth; C[top] = end; K[top] = cases; A[top] = arith
+    q = ""; w = ""; got = 0; line = ""; n = 0; depth = 0; cases = 0; arith = 0; quoted = 0
     print "("
   }
   function leave() {
     seg(); print ")"
-    q = Q[top]; w = W[top]; got = 1; line = LN[top]; n = N[top]; depth = P[top]; top--
+    q = Q[top]; w = W[top]; got = 1; line = LN[top]; n = N[top]; depth = P[top]; cases = K[top]; arith = A[top]; top--
   }
   # A redirection ends the word it is stuck to. "2>" and ">>" are one operator.
   function redirect() { if (got && w !~ /^([0-9]*|&)[<>]*$/) word(); got = 1 }
   # Notes the delimiter after a "<<", to find its body at the end of the line.
   function heredoc(s) {
-    if (!match(s, /^-?[ \t]*[^ \t\n;&|()<>`]+/)) return
+    if (!match(s, /^-?[ \t]*(\047[^\047\n]*\047|"[^"\n]*"|\\.|[^ \t\n;&|()<>`\047"\\])+/)) return
     s = substr(s, 1, RLENGTH); sub(/^-?[ \t]*/, "", s)
     QT[++docs] = (s ~ /[\\"\047]/); gsub(/[\\"\047]/, "", s); TAG[docs] = s
   }
   # Takes the bodies out of the text after position i. A delimiter with no closing line
   # leaves ordinary text. An unquoted body becomes the argument of ":", between \036
   # marks, which quote like " but treat a " as text.
-  function bodies(   k, rest, after, body, out, l, nl) {
+  function bodies(   k, rest, after, body, out, l, nl, fed) {
     rest = substr(text, i + 1)
     for (k = 1; k <= docs; k++) {
       after = rest; body = ""
@@ -60,6 +71,7 @@ segments="$(printf '%s\n' "$cmd" | awk '
         body = body l "\n"; sub(/^\t+/, "", l)
         if (l != TAG[k]) continue
         rest = after
+        if (shell) { fed = substr(body, 1, length(body) - length(l) - 1); gsub(/\n/, "\035", fed); print "\002" fed }
         if (!QT[k]) out = out ": \036" body "\036\n"
         break
       }
@@ -72,37 +84,58 @@ segments="$(printf '%s\n' "$cmd" | awk '
     len = length(text)
     for (i = 1; i <= len; i++) {
       c = substr(text, i, 1)
-      if (q == "\047") { if (c == q) q = ""; else w = w (c == "\n" ? " " : c) }
+      if (q == "\047") { if (c == q) q = ""; else w = w (c == "\n" ? "\035" : c) }
       else if (q == "$") {  # Inside $\047...\047, where a backslash escapes.
         if (c == "\047") q = ""
-        else { if (c == "\\") c = substr(text, ++i, 1); w = w (c == "\n" ? " " : c) }
+        else {
+          if (c == "\\") { c = substr(text, ++i, 1); if (c == "n") c = "\n"; else if (c == "t") c = "\t" }
+          w = w (c == "\n" ? "\035" : c)
+        }
       }
-      else if (c == "$" && substr(text, i + 1, 1) == "(") { i++; enter(")") }
+      else if (c == "$" && substr(text, i + 1, 1) == "(") {
+        i++; enter(")")
+        if (substr(text, i + 1, 1) == "(") arith = 1
+      }
       else if (c == "`") { if (q == "" && top && C[top] == "`") leave(); else enter("`") }
       else if (q != "") {
         if (c == q) q = ""
-        else if (c == "\\") w = w substr(text, ++i, 1)
-        else w = w (c == "\n" ? " " : c)
+        else if (c == "\\") {  # Before other characters the backslash stays.
+          d = substr(text, ++i, 1)
+          if (d != "\n") w = w (index("$`\"\\", d) ? d : c d)
+        }
+        else w = w (c == "\n" ? "\035" : c)
       }
-      else if (c == "$" && substr(text, i + 1, 1) == "\047") { i++; q = c; got = 1 }
-      else if (c == "\"" || c == "\047" || c == "\036") { q = c; got = 1 }
+      else if (c == "$" && substr(text, i + 1, 1) == "\047") { i++; q = c; got = 1; quoted = 1 }
+      else if (c == "\"" || c == "\047" || c == "\036") { q = c; got = 1; quoted = 1 }
       else if (c == "\\") { d = substr(text, ++i, 1); if (d != "\n") { w = w d; got = 1 } }
       else if (c == "#" && !got) { while (i < len && substr(text, i + 1, 1) != "\n") i++ }
       else if (c == " " || c == "\t") word()
       else if (c == "&" && substr(text, i + 1, 1) == ">") { redirect(); w = w c }
       else if (c == "&" && substr(text, i - 1, 1) == ">") { w = w c; got = 1 }
       else if (substr(text, i, 3) == "<<<") { redirect(); w = w "<<<"; i += 2 }
-      else if (substr(text, i, 2) == "<<") { redirect(); w = w "<<"; i++; heredoc(substr(text, i + 1, 200)) }
+      else if (substr(text, i, 2) == "<<") { redirect(); w = w "<<"; i++; if (!arith) heredoc(substr(text, i + 1, 200)) }
       else if (c == "<" || c == ">") { redirect(); w = w c }
-      else if (c == "(") { depth++; seg(); print c }
-      else if (c == ")") { if (top && C[top] == ")" && !depth) leave(); else { depth--; seg(); print c } }
-      else if (c == "\n") { seg(); if (docs) bodies() }
-      else if (c == ";" || c == "&" || c == "|") seg()
+      else if (c == "(") {
+        if (!arith && substr(text, i + 1, 1) == "(") arith = depth + 1
+        depth++; seg(); print c
+      }
+      else if (c == ")") {
+        word()
+        if (cases && depth == CD[top, cases]) seg()
+        else if (top && C[top] == ")" && !depth) leave()
+        else { depth--; seg(); print c; if (depth < arith) arith = 0 }
+      }
+      else if (c == "\n") { seg(); if (docs) bodies(); shell = 0 }
+      else if (c == "|") {
+        seg(); d = substr(text, i + 1, 1)
+        if (d == "|") i++; else { print "|"; if (d == "&") i++ }
+      }
+      else if (c == ";" || c == "&") seg()
       else { w = w c; got = 1 }
     }
     while (top) leave()
     seg()
-  }')"
+  }'; }
 
 origin_url="$(git remote get-url origin 2>/dev/null)"
 slug="$(printf '%s' "$origin_url" | sed -E 's#^(git@[^:]+:|https?://[^/]+/|ssh://[^/]+/)##; s#\.git$##')"
@@ -251,7 +284,7 @@ check_git() {
     push)
       local names=()
       while [ $# -gt 0 ]; do
-        [[ $1 =~ ^(--(force|mirror|delete)|-[a-zA-Z46]*f) ]] \
+        [[ $1 =~ ^(--(force|mirror|delete|prune)|-[a-np-zA-Z46]*[fd]) ]] \
           && block "force pushes and remote deletes are not allowed. Push a normal commit to your own branch."
         case "$1" in
           --no-verify*) block "do not skip hooks (--no-verify)." ;;
@@ -301,7 +334,7 @@ check_api() {
   for a in "$@"; do
     # A flag's value or a redirection target is not the endpoint.
     case "$prev" in
-      -f|-F|--field|--raw-field|-H|--header|-q|--jq|-t|--template|*\>|*\<) ;;
+      -f|-F|--field|--raw-field|-H|--header|-q|--jq|-t|--template|--input|-X|--method|-p|--preview|--cache|--hostname|*\>|*\<) ;;
       *) case "$a" in -*|*\>*|*\<*) ;; *protection*|*rulesets*) rules=1 ;; esac ;;
     esac
     m=""
@@ -366,20 +399,152 @@ check_gh() {
 $(printf '%s\n' "$out" | tail -n 15)"
 }
 
-# Walk the commands in order, following cd (a cd inside parentheses ends with them).
+# skip_opts <short letters that take a value> <long options that do> <words...>: leaves in
+# "rest" the words after a wrapper's own options.
+skip_opts() {
+  local short="$1" long="$2" f; shift 2
+  while [[ "${1-}" == -* ]]; do
+    case "$1" in
+      --) shift; break ;;
+      --*) [[ " $long " == *" $1 "* ]] && shift ;;
+      *)
+        f="${1#-}"
+        while [ -n "$f" ]; do
+          [[ $short == *"${f:0:1}"* ]] && { [ ${#f} -eq 1 ] && shift; break; }
+          f="${f:1}"
+        done ;;
+    esac
+    shift
+  done
+  rest=("$@")
+}
+
+# The words of a command without its redirections, and the text of its here-strings.
+redirection='^([0-9]*|&)[<>]'
+strip_redirections() {
+  args=(); here=()
+  while [ $# -gt 0 ]; do
+    if [[ $1 =~ ^[0-9]*\<\<\<(.*)$ ]]; then
+      if [ -n "${BASH_REMATCH[1]}" ]; then here+=("${BASH_REMATCH[1]}"); else here+=("${2-}"); shift; fi
+    elif [[ $1 =~ $redirection ]]; then
+      [[ $1 =~ [\<\>\&\|]$ ]] && shift
+    else args+=("$1")
+    fi
+    shift
+  done
+}
+
+# Runs <text> as another shell would: its cd stays inside it.
+walk_apart() {
+  local back="$dir" saved=("${stack[@]}")
+  walk "$1"
+  dir="$back"; stack=("${saved[@]}")
+}
+
+# run_shell <args...>: checks the -c string, or else the text fed to stdin.
+run_shell() {
+  local string="" stdin="" text
+  strip_redirections "$@"; set -- "${args[@]}"
+  while [[ "${1-}" == [-+]* ]]; do
+    case "$1" in
+      -|--) shift; break ;;
+      --rcfile|--init-file) shift ;;
+      --*) ;;
+      *)
+        [[ $1 == -*c* ]] && string=1
+        [[ $1 == -*s* ]] && stdin=1
+        [[ $1 == *[oO] ]] && shift ;;
+    esac
+    shift
+  done
+  if [ -n "$string" ]; then walk_apart "${1-}"
+  elif [ -n "$stdin" ] || [ $# -eq 0 ]; then
+    # printf and echo -e turn \n into a newline; a here-string arrives as it is.
+    for text in "${feed[@]}"; do walk_apart "${text//\\n/$'\n'}"; done
+    for text in "${here[@]}"; do walk_apart "$text"; done
+  fi
+}
+
+# run <words...>: checks one command, looking through the wrappers in front of it.
+run() {
+  local back="" name a args=() here=() rest=()  # its own, as checking a string runs more commands
+  while [ $# -gt 0 ]; do
+    while [[ "${1-}" =~ ^([A-Za-z_][A-Za-z0-9_]*=.*|then|do|else|if|elif|while|until|\{|\}|!|\$)$ ]]; do shift; done
+    name="${1-}"; name="${name##*/}"; shift
+    case "$name" in
+      sudo|doas) skip_opts aCDghpRrtTUu "--user --group --host --prompt --chdir --chroot --role --type --other-user --close-from --command-timeout" "$@" ;;
+      env)
+        skip_opts auCS "--argv0 --unset --chdir" "$@"
+        # -C moves this command only, -S holds more of it.
+        local own=("${@:1:$#-${#rest[@]}}") i
+        for i in "${!own[@]}"; do
+          case "${own[$i]}" in
+            -C|--chdir) back="${back:-$dir}"; dir="$(join "$dir" "${own[$i+1]-}")" ;;
+            -C?*) back="${back:-$dir}"; dir="$(join "$dir" "${own[$i]#-C}")" ;;
+            --chdir=*) back="${back:-$dir}"; dir="$(join "$dir" "${own[$i]#*=}")" ;;
+            -S|--split-string) walk_apart "${own[$i+1]-} ${rest[*]}"; rest=() ;;
+            -S?*) walk_apart "${own[$i]#-S} ${rest[*]}"; rest=() ;;
+            --split-string=*) walk_apart "${own[$i]#*=} ${rest[*]}"; rest=() ;;
+          esac
+        done
+        [ "${rest[0]-}" = - ] && rest=("${rest[@]:1}") ;;
+      timeout) skip_opts ks "--kill-after --signal" "$@"; rest=("${rest[@]:1}") ;;
+      nice) skip_opts n "--adjustment" "$@" ;;
+      stdbuf) skip_opts ioe "--input --output --error" "$@" ;;
+      time) skip_opts fo "--format --output" "$@" ;;
+      exec) skip_opts a "" "$@" ;;
+      nohup|builtin|setsid) skip_opts "" "" "$@" ;;
+      command) [[ "${1-}" == -*[vV]* ]] && break; skip_opts "" "" "$@" ;;
+      xargs)
+        skip_opts adEILnPs "--arg-file --delimiter --max-args --max-procs --max-chars" "$@"
+        # What echo or printf pipes in becomes arguments.
+        for a in "${feed[@]}"; do read -r -d '' -a own <<<"$a"; rest+=("${own[@]}"); done ;;
+      eval) walk "$*"; break ;;
+      bash|sh|zsh|dash|ksh|mksh|ash) run_shell "$@"; break ;;
+      cd)
+        local to="$HOME"
+        for a in "$@"; do case "$a" in -?*|--) ;; *) to="$a"; break ;; esac; done
+        dir="$(join "$dir" "$to")"; break ;;
+      git) check_git "$@"; break ;;
+      gh) check_gh "$@"; break ;;
+      echo|printf)
+        # Its text is what a later command in the pipeline reads.
+        strip_redirections "$@"; set -- "${args[@]}"
+        while [[ "${1-}" =~ ^-[neE]+$ ]]; do shift; done
+        feed+=("$*" "$@" "${here[@]}"); break ;;
+      *) strip_redirections "$@"; feed+=("${here[@]}"); break ;;
+    esac
+    set -- "${rest[@]}"
+  done
+  [ -n "$back" ] && dir="$back"
+  return 0
+}
+
+# walk <text>: checks its commands in order, following cd (a cd inside parentheses ends with them).
+nesting=0
+walk() {
+  local w feed=() piped="" top
+  nesting=$((nesting + 1))
+  [ "$nesting" -le 8 ] || block "commands are nested too deeply to check. Run them directly."
+  while IFS=$'\037' read -r -a w; do
+    w=("${w[@]//$'\035'/$'\n'}")
+    case "${w[0]-}" in
+      "") ;;
+      "|") piped=1 ;;
+      "(") stack+=("$dir") ;;
+      ")") [ ${#stack[@]} -gt 0 ] && { top=$((${#stack[@]} - 1)); dir="${stack[$top]}"; unset "stack[$top]"; } ;;
+      $'\002'*) walk_apart "${w[0]:1}" ;;
+      "}") ;;
+      *)
+        [ -n "$piped" ] || feed=()
+        piped=""
+        run "${w[@]}" ;;
+    esac
+  done <<<"$(split_cmd "$1")"
+  nesting=$((nesting - 1))
+}
+
 dir="${cwd:-$PWD}"
 stack=()
-while IFS=$'\037' read -r -a w; do
-  while [[ "${w[0]-}" =~ ^([A-Za-z_][A-Za-z0-9_]*=.*|then|do|else|time|\{|!|\$)$ ]]; do w=("${w[@]:1}"); done
-  case "${w[0]-}" in
-    "(") stack+=("$dir") ;;
-    ")") [ ${#stack[@]} -gt 0 ] && { top=$((${#stack[@]} - 1)); dir="${stack[$top]}"; unset "stack[$top]"; } ;;
-    cd)
-      to="$HOME"
-      for a in "${w[@]:1}"; do case "$a" in -?*|--) ;; *) to="$a"; break ;; esac; done
-      dir="$(join "$dir" "$to")" ;;
-    git) check_git "${w[@]:1}" ;;
-    gh) check_gh "${w[@]:1}" ;;
-  esac
-done <<<"$segments"
+walk "$cmd"
 exit 0
