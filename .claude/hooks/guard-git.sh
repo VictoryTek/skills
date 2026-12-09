@@ -73,6 +73,10 @@ segments="$(printf '%s\n' "$cmd" | awk '
     for (i = 1; i <= len; i++) {
       c = substr(text, i, 1)
       if (q == "\047") { if (c == q) q = ""; else w = w (c == "\n" ? " " : c) }
+      else if (q == "$") {  # Inside $\047...\047, where a backslash escapes.
+        if (c == "\047") q = ""
+        else { if (c == "\\") c = substr(text, ++i, 1); w = w (c == "\n" ? " " : c) }
+      }
       else if (c == "$" && substr(text, i + 1, 1) == "(") { i++; enter(")") }
       else if (c == "`") { if (q == "" && top && C[top] == "`") leave(); else enter("`") }
       else if (q != "") {
@@ -80,6 +84,7 @@ segments="$(printf '%s\n' "$cmd" | awk '
         else if (c == "\\") w = w substr(text, ++i, 1)
         else w = w (c == "\n" ? " " : c)
       }
+      else if (c == "$" && substr(text, i + 1, 1) == "\047") { i++; q = c; got = 1 }
       else if (c == "\"" || c == "\047" || c == "\036") { q = c; got = 1 }
       else if (c == "\\") { d = substr(text, ++i, 1); if (d != "\n") { w = w d; got = 1 } }
       else if (c == "#" && !got) { while (i < len && substr(text, i + 1, 1) != "\n") i++ }
@@ -294,10 +299,10 @@ check_git() {
 check_api() {
   local a m prev="" write="" rules=""
   for a in "$@"; do
-    # A flag's value is text, not the endpoint.
+    # A flag's value or a redirection target is not the endpoint.
     case "$prev" in
-      -f|-F|--field|--raw-field|-H|--header|-q|--jq|-t|--template) ;;
-      *) case "$a" in -*) ;; *protection*|*rulesets*) rules=1 ;; esac ;;
+      -f|-F|--field|--raw-field|-H|--header|-q|--jq|-t|--template|*\>|*\<) ;;
+      *) case "$a" in -*|*\>*|*\<*) ;; *protection*|*rulesets*) rules=1 ;; esac ;;
     esac
     m=""
     case "$prev" in -X|--method) m="$a" ;; esac
