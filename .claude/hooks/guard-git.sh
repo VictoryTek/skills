@@ -205,12 +205,12 @@ check_branch() {
   return 0
 }
 
-# check_discard <checkout|restore> <args...>: blocks a "." that overwrites the working tree.
+# check_discard <checkout|restore> <args...>: blocks a "." or "*" that overwrites the working tree.
 check_discard() {
   local sub="$1" a all="" staged="" worktree=""; shift
   for a in "$@"; do
     case "$a" in
-      .|./|:/) all=1 ;;
+      .|./|:/|\*|./\*|:/\*|\*\*|./\*\*|:/\*\*) all=1 ;;  # "." or a bare "*" covers the whole top level
       --staged) staged=1 ;;
       --worktree) worktree=1 ;;
       --*|-s?*) ;;  # -s<tree>: the rest is a ref name, not flags
