@@ -8,6 +8,6 @@ The skill is in [`skills/grill-ui/`](../../skills/grill-ui/SKILL.md). This folde
 
 ## Staying in sync with upstream
 
-`.github/workflows/sync-grill-ui.yml` runs weekly (and on demand from the Actions tab). It copies upstream's latest `server.mjs`, `page.html` and `markdown.mjs`, re-applies the overlay, runs the smoke test, and opens a pull request. If the overlay no longer matches or the test fails, it opens an issue instead. It needs Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+`.github/workflows/sync-grill-ui.yml` runs weekly (and on demand from the Actions tab). It copies upstream's latest `server.mjs`, `page.html` and `markdown.mjs`, re-applies the overlay, runs the smoke test, and opens a pull request. If the overlay no longer matches or the test fails, it opens an issue instead. It needs Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests". Checks on that pull request wait until you click "Approve workflows to run".
 
 Locally: `tools/grill-ui/sync-upstream.sh [ref]`, then `node tools/grill-ui/smoke.mjs`.

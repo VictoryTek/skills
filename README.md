@@ -15,7 +15,7 @@ A folder without a `SKILL.md` is not a skill. CI runs `scripts/check-skills.sh`,
 
 ## Install
 
-**NixOS (vexos-nix):** automatic. vexos-nix takes this repo as the `skills` flake input, and `modules/agent-skills.nix` links every skill here into `~/.claude/skills` and `~/.agents/skills`. A change here reaches a host after the input updates (the daily flake update, or `nix flake update skills`) and a rebuild.
+**NixOS (vexos-nix):** automatic. vexos-nix takes this repo as the `skills` flake input, and `modules/agent-skills.nix` links every skill here into `~/.claude/skills` and `~/.agents/skills`. A change here reaches a host after vexos-nix's `flake.lock` picks it up (its daily flake update, or `nix flake update skills` in a vexos-nix checkout) and the host updates and rebuilds.
 
 **Anywhere else:** link the skill folder into the agent's skills directory.
 

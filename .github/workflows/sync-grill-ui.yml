@@ -1,7 +1,8 @@
-# Keeps skills/grill-ui/ui/ in step with jasonku09/grill-with-ui. Weekly, or run it by hand from the Actions tab.
-# Updates arrive as a pull request, never a direct push to main, and only if the smoke test passes
-# against the new files. (A PR opened with GITHUB_TOKEN does not trigger other workflows, so this
-# job runs the test itself.) If the sync or the test fails, an issue is opened instead.
+# Keeps skills/grill-ui/ui/ in step with jasonku09/grill-with-ui. Weekly, or run it by hand from the
+# Actions tab. Updates arrive as a pull request, never a direct push to main, and only if the smoke
+# test passes against the new files. If the sync or the test fails, an issue is opened instead.
+# The smoke test runs upstream's code, so it runs in a job with a read-only token. The job that can
+# write repeats the sync at the tested commit and never executes the fetched files.
 name: sync-grill-ui
 on:
   schedule:
@@ -12,23 +13,27 @@ on:
         description: "Upstream branch, tag or commit to sync from"
         default: main
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-env:
-  GH_TOKEN: ${{ github.token }}
-  UPSTREAM_REF: ${{ inputs.ref || 'main' }}
+  contents: read
 jobs:
-  sync:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+      old: ${{ steps.sync.outputs.old }}
+      new: ${{ steps.sync.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
       - name: Sync ui/ from upstream and re-apply the overlay
         id: sync
+        env:
+          UPSTREAM_REF: ${{ inputs.ref || 'main' }}
         run: |
           ui=skills/grill-ui/ui
           old="$(cat $ui/UPSTREAM_COMMIT)"
@@ -39,7 +44,6 @@ jobs:
           # Only files we ship count. A new upstream commit that touches none of them is noise.
           if git diff --quiet -- $ui/server.mjs $ui/page.html $ui/markdown.mjs $ui/LICENSE.grill-with-ui; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            git checkout -- $ui/UPSTREAM_COMMIT
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
@@ -48,12 +52,27 @@ jobs:
         if: steps.sync.outputs.changed == 'true'
         run: node tools/grill-ui/smoke.mjs
 
+  pull-request:
+    needs: test
+    if: needs.test.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
       - name: Open or update the pull request
-        if: steps.sync.outputs.changed == 'true'
         env:
-          OLD: ${{ steps.sync.outputs.old }}
-          NEW: ${{ steps.sync.outputs.new }}
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ needs.test.outputs.old }}
+          NEW: ${{ needs.test.outputs.new }}
         run: |
+          tools/grill-ui/sync-upstream.sh "$NEW"
           branch="sync/grill-ui-upstream"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -72,8 +91,18 @@ jobs:
             echo "A sync PR is already open; the branch was updated in place."
           fi
 
+  report-failure:
+    needs: [test, pull-request]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
       - name: Open an issue if the sync or its test failed
-        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           title="grill-ui upstream sync failed"
           if [ -z "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')" ]; then
