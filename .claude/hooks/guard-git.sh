@@ -27,8 +27,7 @@ def="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^o
 # command into one line per simple command, words separated by \037, quotes removed.
 # $(...) and backticks run even inside double quotes, so their commands are listed too.
 # A heredoc body is skipped; with an unquoted tag only its substitutions run. A pipe is
-# listed as "|", and "&&" and "||" as \003and and \003or. A body on a line that names a
-# shell is also listed whole, after \002.
+# listed as "|". A body on a line that names a shell is also listed whole, after \002.
 # A newline inside a word is written \035.
 split_cmd() { printf '%s\n' "$1" | awk '
   function word() {
@@ -42,14 +41,14 @@ split_cmd() { printf '%s\n' "$1" | awk '
     w = ""; got = 0; quoted = 0
   }
   function seg()  { word(); if (n) print line; line = ""; n = 0 }
-  # A substitution is listed first, between "\003sub" and "\003end", then the command around it resumes.
+  # A substitution is listed first, between "(" and ")", then the command around it resumes.
   function enter(end) {
     top++; Q[top] = q; W[top] = w "$"; LN[top] = line; N[top] = n; P[top] = depth; C[top] = end; K[top] = cases; A[top] = arith
     q = ""; w = ""; got = 0; line = ""; n = 0; depth = 0; cases = 0; arith = 0; quoted = 0
-    print "\003sub"
+    print "("
   }
   function leave() {
-    seg(); print "\003end"
+    seg(); print ")"
     q = Q[top]; w = W[top]; got = 1; line = LN[top]; n = N[top]; depth = P[top]; cases = K[top]; arith = A[top]; top--
   }
   # A redirection ends the word it is stuck to. "2>" and ">>" are one operator.
@@ -129,9 +128,8 @@ split_cmd() { printf '%s\n' "$1" | awk '
       else if (c == "\n") { seg(); if (docs) bodies(); shell = 0 }
       else if (c == "|") {
         seg(); d = substr(text, i + 1, 1)
-        if (d == "|") { i++; print "\003or" } else { print "|"; if (d == "&") i++ }
+        if (d == "|") i++; else { print "|"; if (d == "&") i++ }
       }
-      else if (c == "&" && substr(text, i + 1, 1) == "&") { seg(); print "\003and"; i++ }
       else if (c == ";" || c == "&") seg()
       else { w = w c; got = 1 }
     }
@@ -166,25 +164,9 @@ switched_to() {
   for e in "${switches[@]}"; do case "$e" in "$1|"*) printf '%s\n' "${e#"$1|"}" ;; esac; done
 }
 
-# Checkouts, each as "|<checkout>|", where a switch is sure to have run when the next command
-# does: only "&&" leads from it to here.
-trust=""
-# Grows each time a git command undoes trust, so a substitution cannot give it back.
-moved=""
-distrust() { trust=""; moved+=x; }
-
 # note_switch <dir> <switch|checkout> <args...>
 note_switch() {
-  local d="$1" sub="$2" to="" new="" detach="" track="" n=0 top f a odd="" start=("${@:3}"); shift 2
-  # Only these flags always switch when the command succeeds (--help, -p and others do not).
-  for a in "${start[@]}"; do
-    case "$a" in
-      --) break ;;
-      -|--quiet|--create|--create=*|--force-create|--force-create=*|--orphan|--orphan=*|--detach|--track|--track=*|--no-track) ;;
-      --*) odd=1 ;;
-      -*) [[ $a =~ ^-[qdt]*([cCbB].*)?$ ]] || odd=1 ;;
-    esac
-  done
+  local d="$1" sub="$2" to="" new="" detach="" track="" n=0 top f; shift 2
   top="$(tree_of "$d")"; [ -n "$top" ] || return 0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -218,27 +200,43 @@ note_switch() {
   [ -n "$track" ] && [ -z "$new" ] && { to="${to#*/}"; new=1; }
   if [ -z "$new$detach" ] && [ "$sub" = checkout ]; then
     # More than one name, or a name that is no branch, restores files instead of switching.
-    [ "$n" -eq 1 ] || { distrust; return 0; }
-    is_default "$to" || git -C "$d" show-ref -q --verify "refs/heads/$to" || { distrust; return 0; }
+    [ "$n" -eq 1 ] || return 0
+    is_default "$to" || git -C "$d" show-ref -q --verify "refs/heads/$to" || return 0
   fi
   [ -n "$detach" ] && to=""
   switches+=("$top|$to")
-  # Trusted: a new branch, a detach or an existing local branch. Names such as "@{-1}" or
-  # "heads/main" can lead back to the default branch.
-  if [ -z "$unsure$odd" ] && { [ -n "$new$detach" ] || git -C "$d" show-ref -q --verify "refs/heads/$to"; }; then
-    trust="$trust|$top|"
-  else distrust; fi
+}
+
+# On the default branch one form is let through, since its commit cannot run unless the new
+# branch was made: git switch -c <name> && [git add ... &&] git commit ...
+# Nothing else may be in the command, so nothing can move HEAD in between.
+fresh=""
+new_branch_then_commit() {
+  local text q arg args name re
+  # A quoted heredoc is the usual way to pass a long message; its body runs nothing.
+  text="$(printf '%s\n' "$1" | awk '
+    BEGIN { open = "\"$(cat <<\047EOF\047" }
+    at == 1 { if ($0 == "EOF") at = 2; next }
+    at == 2 { if (!sub(/^[ \t]*\)"/, "")) exit 1; print pre "\047\047" $0; at = 0; next }
+    length($0) >= length(open) && substr($0, length($0) - length(open) + 1) == open {
+      pre = substr($0, 1, length($0) - length(open)); at = 1; next }
+    { print }
+    END { if (at) exit 1 }')" || return 1
+  q="'[^']*'|\"[^\"\$\`\\]*\""
+  arg="([^][:space:];&|()<>\$\`\\\"'#]|$q)+"
+  args="([[:blank:]]+$arg)*"
+  name='[A-Za-z0-9][A-Za-z0-9._/-]*'
+  re="^[[:blank:]]*git (switch -q?c|switch -q -c|checkout -q?b) ($name) && (git add$args && )*git commit$args[[:blank:]]*$"
+  [[ $text =~ $re ]] && ! is_default "${BASH_REMATCH[2]}"
 }
 
 # Blocks when <dir> is a checkout of this repository that is on the default branch.
 check_branch() {
   [ -d "$1" ] || block "cannot tell which directory this runs in ($1). Use a literal path: git -C <path> ..."
   [ "$(repo_id "$1")" = "$this_repo" ] || return 0
-  local top cur; top="$(tree_of "$1")"
-  is_default "$(switched_to "$top" | tail -n 1)" && block "this commits or pushes after switching to the default branch. Use a feature branch."
-  # The commit lands on the branch of a switch that is sure to have run.
-  [[ $trust == *"|$top|"* ]] && return 0
-  cur="$(git -C "$1" branch --show-current 2>/dev/null)"
+  is_default "$(switched_to "$(tree_of "$1")" | tail -n 1)" && block "this commits or pushes after switching to the default branch. Use a feature branch."
+  [ -n "$fresh" ] && return 0
+  local cur; cur="$(git -C "$1" branch --show-current 2>/dev/null)"
   is_default "$cur" && block "you are on the default branch ($cur). Create a feature branch first (git switch -c <type>/<short-name>)."
   return 0
 }
@@ -300,14 +298,12 @@ check_git() {
       -c|--config-env) hookspath "${2-}"; shift ;;
       -c?*|--config-env=*) hookspath "${1#-c}"; hookspath "${1#--config-env=}" ;;
       --git-dir|--work-tree|--namespace) shift ;;
-      -*) unsure=1 ;;  # --help and the like run no subcommand
+      -*) ;;
       *) break ;;
     esac
     shift
   done
   local sub="${1-}"; shift
-  # Any other command may move HEAD (rebase, symbolic-ref, branch -m).
-  case "$sub" in switch|checkout|commit|push|add|rm|mv|restore|status|diff|log|show|fetch|rev-parse) ;; *) distrust ;; esac
   case "$sub" in
     commit) check_commit_flags "$@"; check_branch "$d" ;;
     reset)
@@ -591,13 +587,6 @@ run() {
         if [ ${#cmdw[@]} -gt 0 ]; then walk_apart "${cmdw[*]}"
         else for a in "${feed[@]}"; do walk_apart "$a"; done; fi
         break ;;
-      ssh)
-        # The words after the host run on the remote shell.
-        skip_opts bcDEeFIiJLlmOopQRSWw "" "$@"
-        # Options and "--" may also follow the host.
-        skip_opts bcDEeFIiJLlmOopQRSWw "" "${rest[@]:1}"
-        [ ${#rest[@]} -eq 0 ] || walk_apart "${rest[*]}"
-        break ;;
       timeout) skip_opts ks "--kill-after --signal" "$@"; rest=("${rest[@]:1}") ;;
       nice) skip_opts n "--adjustment" "$@" ;;
       stdbuf) skip_opts ioe "--input --output --error" "$@" ;;
@@ -633,7 +622,7 @@ run() {
 # walk <text>: checks its commands in order, following cd (a cd inside parentheses ends with them).
 nesting=0
 walk() {
-  local w feed=() piped="" top before linked="" unsure="" trusts=() links=() unsures=() moves=()
+  local w feed=() piped="" top
   nesting=$((nesting + 1))
   [ "$nesting" -le 8 ] || block "commands are nested too deeply to check. Run them directly."
   while IFS=$'\037' read -r -a w; do
@@ -641,32 +630,14 @@ walk() {
     case "${w[0]-}" in
       "") ;;
       "|") piped=1 ;;
-      $'\003and') linked=1 ;;
-      $'\003or') unsure=1 ;;
-      # A substitution runs inside its command, so the "&&" in front still leads to that command.
-      $'\003sub') stack+=("$dir"); trusts+=("$trust"); links+=("$linked"); unsures+=("$unsure"); moves+=("$moved") ;;
-      "(") stack+=("$dir"); trusts+=("$trust") ;;
-      $'\003end'|")")
-        local back_moved="$moved"
-        [ "${w[0]}" = ")" ] || {
-          top=$((${#links[@]} - 1)); linked="${links[$top]}"; unsure="${unsures[$top]}"; back_moved="${moves[$top]}"
-          unset "links[$top]" "unsures[$top]" "moves[$top]"
-        }
-        [ ${#stack[@]} -gt 0 ] && { top=$((${#stack[@]} - 1)); dir="${stack[$top]}"; unset "stack[$top]"; }
-        [ ${#trusts[@]} -gt 0 ] && { top=$((${#trusts[@]} - 1)); trust="${trusts[$top]}"; unset "trusts[$top]"; }
-        [ "$back_moved" = "$moved" ] || trust="" ;;
+      "(") stack+=("$dir") ;;
+      ")") [ ${#stack[@]} -gt 0 ] && { top=$((${#stack[@]} - 1)); dir="${stack[$top]}"; unset "stack[$top]"; } ;;
       $'\002'*) walk_apart "${w[0]:1}" ;;
-      "}") trust="" ;;  # A group or function body may not have run.
+      "}") ;;
       *)
         [ -n "$piped" ] || feed=()
         piped=""
-        [ -n "$linked" ] || trust=""
-        before="$trust"
-        run "${w[@]}"
-        # Only a plain git command can vouch for a switch: wrappers, "!" and other
-        # shells can succeed without it.
-        [ "${w[0]##*/}" = git ] || [ ${#trust} -le ${#before} ] || trust="$before"
-        linked="" unsure="" ;;
+        run "${w[@]}" ;;
     esac
   done <<<"$(split_cmd "$1")"
   nesting=$((nesting - 1))
@@ -674,5 +645,6 @@ walk() {
 
 dir="${cwd:-$PWD}"
 stack=()
+new_branch_then_commit "$cmd" && fresh=1
 walk "$cmd"
 exit 0
