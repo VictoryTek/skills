@@ -416,7 +416,18 @@ check_api() {
   [ -n "$rules" ] && [ -n "$write" ] && block "changing branch rules through the API is not allowed. Ask the user."
 }
 
-# Only origin is a target, and a merge needs a recorded review and green checks.
+# Origin is free. Another repository of the same owner needs the user's approval, given at a
+# prompt; anything else is refused.
+ask=""
+check_target() {
+  [ "${1,,}" = "${slug,,}" ] && return 0
+  local mine="${slug%%/*}" theirs="${1%%/*}"
+  [[ $slug == */* && $1 =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && ${theirs,,} == "${mine,,}" ]] \
+    || block "target repo '$1' is not origin ($slug) or another repository of its owner. Nothing is sent upstream unless the user does it by hand."
+  ask="This writes to $1, not to origin ($slug)."
+}
+
+# A merge needs a recorded review and green checks.
 check_gh() {
   local repo="" help="" args=() all=("$@")
   while [ $# -gt 0 ]; do
@@ -440,15 +451,24 @@ check_gh() {
   [ "${args[0]-} ${args[1]-}" = "repo delete" ] && block "deleting a repository is not allowed."
   [ "${args[0]-}" = api ] && check_api "${all[@]}"
   [[ "${args[0]-}" =~ ^(pr|issue)$ && "${args[1]-}" =~ ^(create|comment|edit|close|reopen|merge|ready)$ ]] || return 0
+  local sel="${args[2]-}" target="" named
   if [ -n "$repo" ]; then
-    [ "${repo#github.com/}" = "$slug" ] || block "target repo '$repo' is not origin ($slug). Nothing is sent upstream unless the user does it by hand."
-  elif [ "$(gh repo view --json isFork --jq .isFork 2>/dev/null)" = "true" ]; then
-    block "this repository is a fork, and gh would target the upstream repository. Add -R $slug to the command."
+    named="${repo#https://}"; target="${named#github.com/}"
   fi
-  local sel="${args[2]-}"
   case "$sel" in
-    *://*) [[ $sel == *"/$slug/"* ]] || block "'$sel' is not in origin ($slug)." ;;
+    *://*)
+      if [[ $sel == *"/$slug/"* ]]; then named="$slug"
+      elif [[ $sel =~ ^https://github\.com/([^/]+/[^/]+)/ ]]; then named="${BASH_REMATCH[1]}"
+      else block "'$sel' is not in origin ($slug)."; fi
+      [ -z "$target" ] || [ "${target,,}" = "${named,,}" ] || block "-R '$repo' and '$sel' name different repositories."
+      target="$named" ;;
   esac
+  if [ -z "$target" ]; then
+    [ "$(gh repo view --json isFork --jq .isFork 2>/dev/null)" != "true" ] \
+      || block "this repository is a fork, and gh would target the upstream repository. Add -R $slug to the command."
+    target="$slug"
+  fi
+  check_target "$target"
   [ "${args[0]} ${args[1]}" = "pr merge" ] || return 0
   # --help prints usage and merges nothing.
   [ -z "$help" ] || return 0
@@ -456,16 +476,16 @@ check_gh() {
 
   command -v gh >/dev/null 2>&1 || block "gh is not installed, so the merge gate cannot run."
   local head files n out rc
-  head="$(gh pr view ${sel:+"$sel"} ${slug:+-R "$slug"} --json headRefOid --jq '.headRefOid[0:7]' 2>/dev/null)"
+  head="$(gh pr view ${sel:+"$sel"} ${target:+-R "$target"} --json headRefOid --jq '.headRefOid[0:7]' 2>/dev/null)"
   [ -z "$head" ] && block "cannot read the pull request ($sel). Check 'gh auth status' and the PR number."
   # An unreadable or empty file list counts as code, so it needs a review.
-  if ! files="$(gh pr diff ${sel:+"$sel"} ${slug:+-R "$slug"} --name-only 2>/dev/null)" || [ -z "$files" ] \
+  if ! files="$(gh pr diff ${sel:+"$sel"} ${target:+-R "$target"} --name-only 2>/dev/null)" || [ -z "$files" ] \
      || printf '%s\n' "$files" | grep -Evq '\.(md|txt)$'; then
-    n="$(gh pr view ${sel:+"$sel"} ${slug:+-R "$slug"} --json comments --jq "[.comments[].body | select(startswith(\"Review: PASS $head\"))] | length" 2>/dev/null)"
+    n="$(gh pr view ${sel:+"$sel"} ${target:+-R "$target"} --json comments --jq "[.comments[].body | select(startswith(\"Review: PASS $head\"))] | length" 2>/dev/null)"
     [ "${n:-0}" -ge 1 ] || block "no independent review recorded for commit $head. Run the reviewer, fix findings, then post: gh pr comment $sel --body 'Review: PASS $head'"
   fi
   # --auto gets no exception: it merges at once when no branch rule holds the PR back.
-  out="$(gh pr checks ${sel:+"$sel"} ${slug:+-R "$slug"} 2>&1)"; rc=$?
+  out="$(gh pr checks ${sel:+"$sel"} ${target:+-R "$target"} 2>&1)"; rc=$?
   [ "$rc" -eq 0 ] || block "checks are not all green (exit $rc). Wait with 'gh pr checks $sel --watch' or fix the failure.
 $(printf '%s\n' "$out" | tail -n 15)"
 }
@@ -665,4 +685,6 @@ dir="${cwd:-$PWD}"
 stack=()
 new_branch_then_commit "$cmd" && fresh=1
 walk "$cmd"
+# The reason holds only a checked owner/name and origin's slug, so it needs no JSON escaping.
+[ -z "$ask" ] || printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$ask"
 exit 0
