@@ -118,7 +118,7 @@ note_switch() {
       -[cCbB]?*) to="${1:2}"; new=1; break ;;
       -d|--detach) detach=1 ;;
       -t|--track|--track=*) track=1 ;;
-      --) [ "$sub" = checkout ] && return 0 ;;
+      --) [ "$sub" = checkout ] && [ $# -gt 1 ] && return 0 ;;  # paths follow
       -) # The branch before the latest one, counting the switches in this command.
          to="$({ git -C "$d" rev-parse --abbrev-ref '@{-1}'; echo "$(git -C "$d" branch --show-current)"; switched_to "$top"; } 2>/dev/null | tail -n 2 | head -n 1)"
          n=$((n + 1)) ;;
