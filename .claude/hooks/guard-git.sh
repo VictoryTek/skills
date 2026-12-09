@@ -576,15 +576,26 @@ run() {
         [ -z "$inx" ] || [ ${#sub[@]} -eq 0 ] || { run "${sub[@]}"; dir="$from"; }
         break ;;
       watch)
-        # watch runs its words as one shell command.
+        # watch runs its words as one shell command, or with -x as they are.
         skip_opts nq "--interval --equexit" "$@"
+        for a in "${@:1:$#-${#rest[@]}}"; do
+          case "$a" in --exec|-[!-]*x*|-x*) set -- "${rest[@]}"; continue 2 ;; esac
+        done
         walk_apart "${rest[*]}"; break ;;
       parallel)
         skip_opts jSaNnLlIEdsPCWHM "--jobs --sshlogin --sshloginfile --arg-file --max-args --max-lines --max-replace-args --delimiter --results --joblog --colsep --header --tagstring --workdir --tmpdir --retries --timeout --halt --load --memfree --replace --eof --shell" "$@"
         # The command ends where the argument list starts.
-        local cmdw=()
-        for a in "${rest[@]}"; do case "$a" in :::|::::|:::+|::::+) break ;; *) cmdw+=("$a") ;; esac; done
+        local cmdw=() jobs=() list=""
+        for a in "${rest[@]}"; do
+          case "$a" in
+            :::|:::+) list=args ;;
+            ::::|::::+) list=files ;;
+            *) case "$list" in "") cmdw+=("$a") ;; args) jobs+=("$a") ;; esac ;;
+          esac
+        done
         if [ ${#cmdw[@]} -gt 0 ]; then walk_apart "${cmdw[*]}"
+        # With no command, each argument after ":::" is one.
+        elif [ -n "$list" ]; then for a in "${jobs[@]}"; do walk_apart "$a"; done
         else for a in "${feed[@]}"; do walk_apart "$a"; done; fi
         break ;;
       timeout) skip_opts ks "--kill-after --signal" "$@"; rest=("${rest[@]:1}") ;;

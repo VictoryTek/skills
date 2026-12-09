@@ -21,7 +21,7 @@ expect() {
 }
 
 expect "find -exec commit on main"       main blocked 'find . -maxdepth 0 -exec git commit -m x \;'
-expect "find -execdir commit on main"    main blocked 'find . -maxdepth 0 -execdir git commit -m x +'
+expect "find -execdir commit on main"    main blocked 'find . -maxdepth 0 -execdir git commit -m x \;'
 expect "find -ok commit on main"         main blocked 'find . -ok git commit -m x \;'
 expect "find -exec sh -c commit"         main blocked "find . -exec sh -c 'git commit -m x' \;"
 expect "find -exec force push"           feat blocked 'find . -maxdepth 0 -exec git push --force \;'
@@ -30,6 +30,9 @@ expect "watch commit on main"            main blocked 'watch -n 5 git commit -m 
 expect "watch echo is fine"              main allowed 'watch -n 5 echo hi'
 expect "parallel commit on main"         main blocked 'parallel -j2 git commit -m x ::: a b'
 expect "parallel from stdin"             main blocked 'echo "git commit -m x" | parallel'
+expect "parallel inline commands"          main blocked "parallel ::: 'git commit -m x'"
+expect "watch -x sh -c commit"           main blocked "watch -x sh -c 'git commit -m x'"
+expect "watch -x echo is fine"           main allowed 'watch -n 5 -x echo git commit'
 expect "parallel echo is fine"           main allowed 'parallel echo ::: git commit'
 expect "busybox sh -c commit on main"    main blocked "busybox sh -c 'git commit -m x'"
 expect "busybox echo is fine"            main allowed 'busybox echo hi'
