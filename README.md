@@ -6,7 +6,7 @@ My own agent skills, one folder per skill under `skills/`:
 skills/<name>/SKILL.md   # name: in the frontmatter matches the folder
 ```
 
-A folder without a `SKILL.md` is not a skill.
+A folder without a `SKILL.md` is not a skill. CI runs `scripts/check-skills.sh`, which requires each `SKILL.md` to have a `name:` matching its folder and a `description:`.
 
 | Skill | What it does |
 |-------|--------------|
