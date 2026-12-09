@@ -40,24 +40,35 @@ segments="$(printf '%s\n' "$cmd" | awk '
     seg(); print ")"
     q = Q[top]; w = W[top]; got = 1; line = LN[top]; n = N[top]; depth = P[top]; top--
   }
-  { L[NR] = $0 }
-  END {
-    # A "<<" with no closing line is ordinary text. An unquoted body becomes the argument
-    # of ":", between \036 marks, which quote like " but treat a " as text.
-    for (r = 1; r <= NR; r++) {
-      text = text L[r] "\n"
-      if (!match(L[r], /(^|[^<])<<-?[ \t]*[\\"\047]?[A-Za-z_][A-Za-z0-9_]*/)) continue
-      tag = substr(L[r], RSTART, RLENGTH); quoted = (tag ~ /<<-?[ \t]*[\\"\047]/)
-      sub(/^.*<<-?[ \t]*[\\"\047]?/, "", tag)
-      for (e = r + 1; e <= NR; e++) { l = L[e]; sub(/^\t+/, "", l); if (l == tag) break }
-      if (e > NR) continue
-      if (!quoted) {
-        text = text ": \036"
-        for (r++; r < e; r++) text = text L[r] "\n"
-        text = text "\036\n"
+  # A redirection ends the word it is stuck to. "2>" and ">>" are one operator.
+  function redirect() { if (got && w !~ /^([0-9]*|&)[<>]*$/) word(); got = 1 }
+  # Notes the delimiter after a "<<", to find its body at the end of the line.
+  function heredoc(s) {
+    if (!match(s, /^-?[ \t]*[^ \t\n;&|()<>`]+/)) return
+    s = substr(s, 1, RLENGTH); sub(/^-?[ \t]*/, "", s)
+    QT[++docs] = (s ~ /[\\"\047]/); gsub(/[\\"\047]/, "", s); TAG[docs] = s
+  }
+  # Takes the bodies out of the text after position i. A delimiter with no closing line
+  # leaves ordinary text. An unquoted body becomes the argument of ":", between \036
+  # marks, which quote like " but treat a " as text.
+  function bodies(   k, rest, after, body, out, l, nl) {
+    rest = substr(text, i + 1)
+    for (k = 1; k <= docs; k++) {
+      after = rest; body = ""
+      while ((nl = index(after, "\n"))) {
+        l = substr(after, 1, nl - 1); after = substr(after, nl + 1)
+        body = body l "\n"; sub(/^\t+/, "", l)
+        if (l != TAG[k]) continue
+        rest = after
+        if (!QT[k]) out = out ": \036" body "\036\n"
+        break
       }
-      r = e
     }
+    docs = 0
+    text = substr(text, 1, i) out rest; len = length(text)
+  }
+  { text = text $0 "\n" }
+  END {
     len = length(text)
     for (i = 1; i <= len; i++) {
       c = substr(text, i, 1)
@@ -73,10 +84,15 @@ segments="$(printf '%s\n' "$cmd" | awk '
       else if (c == "\\") { d = substr(text, ++i, 1); if (d != "\n") { w = w d; got = 1 } }
       else if (c == "#" && !got) { while (i < len && substr(text, i + 1, 1) != "\n") i++ }
       else if (c == " " || c == "\t") word()
-      else if (c == "&" && (substr(text, i - 1, 1) == ">" || substr(text, i + 1, 1) == ">")) { w = w c; got = 1 }
+      else if (c == "&" && substr(text, i + 1, 1) == ">") { redirect(); w = w c }
+      else if (c == "&" && substr(text, i - 1, 1) == ">") { w = w c; got = 1 }
+      else if (substr(text, i, 3) == "<<<") { redirect(); w = w "<<<"; i += 2 }
+      else if (substr(text, i, 2) == "<<") { redirect(); w = w "<<"; i++; heredoc(substr(text, i + 1, 200)) }
+      else if (c == "<" || c == ">") { redirect(); w = w c }
       else if (c == "(") { depth++; seg(); print c }
       else if (c == ")") { if (top && C[top] == ")" && !depth) leave(); else { depth--; seg(); print c } }
-      else if (c == ";" || c == "&" || c == "|" || c == "\n") seg()
+      else if (c == "\n") { seg(); if (docs) bodies() }
+      else if (c == ";" || c == "&" || c == "|") seg()
       else { w = w c; got = 1 }
     }
     while (top) leave()
@@ -278,7 +294,11 @@ check_git() {
 check_api() {
   local a m prev="" write="" rules=""
   for a in "$@"; do
-    case "$a" in *protection*|*rulesets*) rules=1 ;; esac
+    # A flag's value is text, not the endpoint.
+    case "$prev" in
+      -f|-F|--field|--raw-field|-H|--header|-q|--jq|-t|--template) ;;
+      *) case "$a" in -*) ;; *protection*|*rulesets*) rules=1 ;; esac ;;
+    esac
     m=""
     case "$prev" in -X|--method) m="$a" ;; esac
     case "$a" in
