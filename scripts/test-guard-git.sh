@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Tests .claude/hooks/guard-git.sh through its stdin JSON, on a throwaway repo.
+here="$(cd "$(dirname "$0")" && pwd)"
+guard="$here/../.claude/hooks/guard-git.sh"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git init -q -b main "$tmp/r" && git -C "$tmp/r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+fails=0
+
+# run_guard <branch> <command>: exit code of the guard with the repo on <branch>
+run_guard() {
+  git -C "$tmp/r" switch -q "$1" 2>/dev/null || git -C "$tmp/r" switch -qc "$1"
+  python3 -I -c 'import json,sys; print(json.dumps({"tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$2" "$tmp/r" \
+    | CLAUDE_PROJECT_DIR="$tmp/r" bash "$guard" >/dev/null 2>&1
+}
+# expect <label> <branch> <blocked|allowed> <command>
+expect() {
+  local rc want=0; run_guard "$2" "$4"; rc=$?
+  [ "$3" = blocked ] && want=2
+  if [ "$rc" -eq "$want" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $rc, wanted $want)"; fails=$((fails + 1)); fi
+}
+
+expect "find -exec commit on main"      main blocked 'find . -maxdepth 0 -exec git commit -m x \;'
+expect "find -execdir commit on main"   main blocked 'find . -maxdepth 0 -execdir git commit -m x +'
+expect "find -exec force push"          feat blocked 'find . -maxdepth 0 -exec git push --force \;'
+expect "find -exec echo is fine"        main allowed 'find . -maxdepth 0 -exec echo hi \;'
+expect "watch commit on main"           main blocked 'watch -n 5 git commit -m x'
+expect "watch echo is fine"             main allowed 'watch -n 5 echo hi'
+expect "parallel commit on main"        main blocked 'parallel -j2 git commit -m x ::: a b'
+expect "parallel echo is fine"          main allowed 'parallel echo ::: git commit'
+expect "ssh commit on main"             main blocked 'ssh -p 22 host git commit -m x'
+expect "ssh force push"                 feat blocked 'ssh host "git push --force"'
+expect "ssh plain is fine"              main allowed 'ssh host ls'
+expect "busybox sh -c commit on main"   main blocked "busybox sh -c 'git commit -m x'"
+expect "busybox echo is fine"           main allowed 'busybox echo hi'
+expect "switch -qc then commit"         main allowed 'git switch -qc x1 && git commit -m y'
+expect "switch -qcx then commit"        main allowed 'git switch -qcx2 && git commit -m y'
+expect "switch -q main then commit"     feat blocked 'git switch -q main && git commit -m y'
+expect "checkout -qb then commit"       main allowed 'git checkout -qb x3 && git commit -m y'
+expect "plain switch -c then commit"   main allowed 'git switch -c x4 && git commit -m y'
+expect "commit on main stays blocked"   main blocked 'git commit -m y'
+
+[ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }

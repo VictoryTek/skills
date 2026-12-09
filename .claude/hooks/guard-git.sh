@@ -166,13 +166,12 @@ switched_to() {
 
 # note_switch <dir> <switch|checkout> <args...>
 note_switch() {
-  local d="$1" sub="$2" to="" new="" detach="" track="" n=0 top; shift 2
+  local d="$1" sub="$2" to="" new="" detach="" track="" n=0 top f; shift 2
   top="$(tree_of "$d")"; [ -n "$top" ] || return 0
   while [ $# -gt 0 ]; do
     case "$1" in
-      -c|-C|-b|-B|--create|--force-create|--orphan) to="${2-}"; new=1; break ;;
       --create=*|--force-create=*|--orphan=*) to="${1#*=}"; new=1; break ;;
-      -[cCbB]?*) to="${1:2}"; new=1; break ;;
+      -c|-C|-b|-B|--create|--force-create|--orphan) to="${2-}"; new=1; break ;;
       -d|--detach) detach=1 ;;
       -t|--track|--track=*) track=1 ;;
       --) # On checkout, paths after "--" mean no switch. A redirection is not a path.
@@ -180,7 +179,17 @@ note_switch() {
       -) # The branch before the latest one, counting the switches in this command.
          to="$({ git -C "$d" rev-parse --abbrev-ref '@{-1}'; echo "$(git -C "$d" branch --show-current)"; switched_to "$top"; } 2>/dev/null | tail -n 2 | head -n 1)"
          n=$((n + 1)) ;;
-      -*) ;;
+      --*) ;;
+      -?*) # A group such as -qc <branch> or -qcx: c, C, b, B end it, with the name glued or next.
+         f="${1#-}"
+         while [ -n "$f" ]; do
+           case "${f:0:1}" in
+             c|C|b|B) to="${f:1}"; [ -n "$to" ] || to="${2-}"; new=1; break 2 ;;
+             d) detach=1 ;;
+             t) track=1 ;;
+           esac
+           f="${f:1}"
+         done ;;
       *\>|*\<) shift ;;
       *\>*|*\<*) ;;
       *) to="$1"; n=$((n + 1)) ;;
@@ -202,8 +211,12 @@ note_switch() {
 check_branch() {
   [ -d "$1" ] || block "cannot tell which directory this runs in ($1). Use a literal path: git -C <path> ..."
   [ "$(repo_id "$1")" = "$this_repo" ] || return 0
-  is_default "$(switched_to "$(tree_of "$1")" | tail -n 1)" && block "this commits or pushes after switching to the default branch. Use a feature branch."
-  local cur; cur="$(git -C "$1" branch --show-current 2>/dev/null)"
+  local top sw cur; top="$(tree_of "$1")"
+  is_default "$(switched_to "$top" | tail -n 1)" && block "this commits or pushes after switching to the default branch. Use a feature branch."
+  # A switch earlier in this command decides the branch the commit lands on.
+  sw="$(switched_to "$top" | wc -l)"
+  [ "$sw" -gt 0 ] && return 0
+  cur="$(git -C "$1" branch --show-current 2>/dev/null)"
   is_default "$cur" && block "you are on the default branch ($cur). Create a feature branch first (git switch -c <type>/<short-name>)."
   return 0
 }
@@ -526,6 +539,39 @@ run() {
           esac
         done
         [ "${rest[0]-}" = - ] && rest=("${rest[@]:1}") ;;
+      busybox) rest=("$@") ;;
+      find)
+        # Each -exec, -execdir, -ok or -okdir runs a command, up to ";" or "+".
+        local sub=() inx=""
+        for a in "$@"; do
+          if [ -n "$inx" ]; then
+            case "$a" in
+              ";"|"+") run "${sub[@]}"; sub=(); inx="" ;;
+              *) sub+=("$a") ;;
+            esac
+          else
+            case "$a" in -exec|-execdir|-ok|-okdir) inx=1 ;; esac
+          fi
+        done
+        [ -z "$inx" ] || [ ${#sub[@]} -eq 0 ] || run "${sub[@]}"
+        break ;;
+      watch)
+        # watch runs its words as one shell command.
+        skip_opts nq "--interval --equexit" "$@"
+        walk_apart "${rest[*]}"; break ;;
+      parallel)
+        skip_opts jSaNnLlIEdsPCWHM "--jobs --sshlogin --sshloginfile --arg-file --max-args --max-lines --max-replace-args --delimiter --results --joblog --colsep --header --tagstring --workdir --tmpdir --retries --timeout --halt --load --memfree --replace --eof --shell" "$@"
+        # The command ends where the argument list starts.
+        local cmdw=()
+        for a in "${rest[@]}"; do case "$a" in :::|::::|:::+|::::+) break ;; *) cmdw+=("$a") ;; esac; done
+        if [ ${#cmdw[@]} -gt 0 ]; then walk_apart "${cmdw[*]}"
+        else for a in "${feed[@]}"; do walk_apart "$a"; done; fi
+        break ;;
+      ssh)
+        # The words after the host run on the remote shell.
+        skip_opts bcDEeFIiJLlmOopQRSWw "" "$@"
+        [ ${#rest[@]} -le 1 ] || walk_apart "${rest[*]:1}"
+        break ;;
       timeout) skip_opts ks "--kill-after --signal" "$@"; rest=("${rest[@]:1}") ;;
       nice) skip_opts n "--adjustment" "$@" ;;
       stdbuf) skip_opts ioe "--input --output --error" "$@" ;;
