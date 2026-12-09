@@ -143,5 +143,10 @@ expect "switch -qfc"                         feat blocked 'git switch -qfc z1'
 expect "switch -qc, f-name"                  feat allowed 'git switch -qc fix-1'
 expect "switch glued f-name"                 feat allowed 'git switch -qcfix-2'
 expect "switch glued -C f-name"              feat allowed 'git switch -Cfix-3'
+expect "switch --disc"                       feat blocked 'git switch --disc main'
+expect "switch --di, shortest form"          feat blocked 'git switch --di main'
+expect "switch --discard-changes"            feat blocked 'git switch --discard-changes main'
+expect "switch --force-create"               feat allowed 'git switch --force-create z2'
+expect "switch --detach"                     feat allowed 'git switch --detach main'
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
