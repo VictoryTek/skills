@@ -232,13 +232,14 @@ new_branch_then_commit() {
 }
 
 # Blocks when <dir> is a checkout of this repository that is on the default branch.
+# <hint> is added to the message.
 check_branch() {
   [ -d "$1" ] || block "cannot tell which directory this runs in ($1). Use a literal path: git -C <path> ..."
   [ "$(repo_id "$1")" = "$this_repo" ] || return 0
   is_default "$(switched_to "$(tree_of "$1")" | tail -n 1)" && block "this commits or pushes after switching to the default branch. Use a feature branch."
   [ -n "$fresh" ] && return 0
   local cur; cur="$(git -C "$1" branch --show-current 2>/dev/null)"
-  is_default "$cur" && block "you are on the default branch ($cur). Create a feature branch first (git switch -c <type>/<short-name>)."
+  is_default "$cur" && block "you are on the default branch ($cur). Create a feature branch first (git switch -c <type>/<short-name>).${2-}"
   return 0
 }
 
@@ -305,6 +306,34 @@ has_force_flag() {
   return 1
 }
 
+# makes_commit <cherry-pick|revert|merge> <args...>: false for the forms that create no commit.
+# On merge, -n is --no-stat.
+makes_commit() {
+  local sub="$1" f; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --) break ;;
+      --abort|--quit|--no-commit) return 1 ;;
+      --ff-only|--squash) [ "$sub" = merge ] && return 1 ;;
+      --message|--file|--into-name|--mainline|--strategy|--strategy-option|--cleanup) shift ;;
+      --*) ;;
+      -*)
+        f="${1#-}"
+        while [ -n "$f" ]; do
+          case "${f:0:1}" in
+            n) [ "$sub" = merge ] || return 1 ;;
+            m|X) [ ${#f} -eq 1 ] && shift; break ;;
+            F|s) [ "$sub" = merge ] && { [ ${#f} -eq 1 ] && shift; break; } ;;
+            S) break ;;
+          esac
+          f="${f:1}"
+        done ;;
+    esac
+    shift
+  done
+  return 0
+}
+
 check_git() {
   local d="$dir" a remote="" del="" force=""
   while [ $# -gt 0 ]; do
@@ -343,7 +372,10 @@ check_git() {
           --no-verify-*) ;;  # --no-verify-signatures skips no hooks
           --no-veri*) block "do not skip hooks (--no-verify)." ;;
         esac
-      done ;;
+      done
+      [ "$sub" = merge ] && makes_commit merge "$@" \
+        && check_branch "$d" " To update this branch, use git merge --ff-only or git pull." ;;
+    cherry-pick|revert) makes_commit "$sub" "$@" && check_branch "$d" ;;
     am)
       # -n is --no-verify, alone or in a group such as -3n; am has no other --no-v option. -C, -p and -S take the rest of the group as a value.
       local f noop=""
