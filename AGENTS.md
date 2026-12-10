@@ -20,12 +20,13 @@ Fast verify (also run by the Stop hook): `bash scripts/test-check-skills.sh && b
   - `skills/` — one folder per skill: `skills/<name>/SKILL.md`
   - `tools/<name>/` — a skill's tests and maintenance scripts, not installed on hosts
   - `skills/grill-ui/ui/` — vendored upstream copy; change it through `tools/grill-ui/apply-overlay.mjs`
-- Architecture: vexos-nix does not consume this repo yet (no `skills` flake input); its `modules/agent-skills.nix` links only its own `files/agent-skills/`. Some skill names (e.g. `land`) exist in both
+- Architecture: vexos-nix installs every `skills/<name>/` here through its `skills` flake input (`modules/agent-skills.nix`), on hosts with the ai or development feature; its other skills live in its own `files/agent-skills/`
 - Constraints:
   - Skill layout: the frontmatter `name:` matches the folder name; a folder without a `SKILL.md` is not a skill
-  - Skill names: if this repo is wired into vexos-nix, a name also in its `files/agent-skills/` would collide; check before adding a name
-  - Rollout: not automatic until vexos-nix takes this repo as an input; the installed copy under `~/.claude/skills` is read-only, so edit `skills/` here
-  - CI: `.github/workflows/check.yml` runs the Test commands on every pull request and push to main
+  - Skill names: a name also in vexos-nix `files/agent-skills/` or in the vexos-ai skills fails its build; check before adding a name
+  - Rollout: a change here reaches a host after `nix flake update skills` in vexos-nix and a rebuild; the installed copy under `~/.claude/skills` is read-only, so edit `skills/` here
+  - CI: `.github/workflows/check.yml` runs the skill checks and the grill-ui smoke test on every pull request and push to main, not the git guard test
+  - Git guard: it is for accidents, not adversaries; add no rules or parsing for contrived bypasses. Its source is the prompt in the `instructions` repo, so change it there too
 
 ## Forbidden commands
 
