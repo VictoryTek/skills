@@ -20,7 +20,7 @@ Fast verify (also run by the Stop hook): `bash scripts/test-check-skills.sh && b
   - `skills/` — one folder per skill: `skills/<name>/SKILL.md`
   - `tools/<name>/` — a skill's tests and maintenance scripts, not installed on hosts
   - `skills/grill-ui/ui/` — vendored upstream copy; change it through `tools/grill-ui/apply-overlay.mjs`
-- Architecture: vexos-nix installs every `skills/<name>/` here through its `skills` flake input (`modules/agent-skills.nix`); its other skills live in its own `files/agent-skills/`
+- Architecture: vexos-nix installs every `skills/<name>/` here through its `skills` flake input (`modules/agent-skills.nix`), on hosts with the ai or development feature; its other skills live in its own `files/agent-skills/`
 - Constraints:
   - Skill layout: the frontmatter `name:` matches the folder name; a folder without a `SKILL.md` is not a skill
   - Skill names: a name also in vexos-nix `files/agent-skills/` or in the vexos-ai skills fails its build; check before adding a name
