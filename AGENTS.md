@@ -26,7 +26,7 @@ Fast verify (also run by the Stop hook): `bash scripts/test-check-skills.sh && b
   - Skill names: a name also in vexos-nix `files/agent-skills/` or in the vexos-ai skills fails its build; check before adding a name
   - Rollout: a change here reaches a host after `nix flake update skills` in vexos-nix and a rebuild; the installed copy under `~/.claude/skills` is read-only, so edit `skills/` here
   - CI: `.github/workflows/check.yml` runs the skill checks and the grill-ui smoke test on every pull request and push to main, not the git guard test
-  - Git guard: it is for accidents, not adversaries; add no rules or parsing for contrived bypasses. Its source is the prompt in the `instructions` repo, so change it there too
+  - Git guard: its source is the prompt in the `instructions` repo, so change it there too
 
 ## Forbidden commands
 
@@ -43,6 +43,8 @@ State the task's tier in one line before starting. If it fits two, use the large
 - **Tier 3 — major change** (new dependency; many files or modules; public interface, schema, or migration; security-sensitive code; build, CI, or deploy config; hard to reverse): plan mode, and **wait for approval** before editing.
 
 For Tier 2 and 3, and whenever a workflow skill runs, load the `land` skill before the first edit: it holds the steps, the git and GitHub rules, review, merging, and commit text. If it is not installed, say so and stop at an open pull request. The user can ask for more or less process ("just do it", "full process"); forbidden commands, verification, review, and the merge rules still apply.
+
+The git guard hook is for accidents: add no rules or parsing to it for contrived bypasses.
 
 Merge policy: ask before merging, then merge when the `land` skill's merge rules hold. To make a human click merge instead, change this line to "Merge policy: stop at an open pull request."
 
