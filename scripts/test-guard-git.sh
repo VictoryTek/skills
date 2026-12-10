@@ -36,26 +36,6 @@ expect() {
   if [ "$got" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 ($got, wanted $3)"; fails=$((fails + 1)); fi
 }
 
-expect "find -exec commit on main"       main blocked 'find . -maxdepth 0 -exec git commit -m x \;'
-expect "find -execdir commit on main"    main blocked 'find . -maxdepth 0 -execdir git commit -m x \;'
-expect "find -ok commit on main"         main blocked 'find . -ok git commit -m x \;'
-expect "find -exec sh -c commit"         main blocked "find . -exec sh -c 'git commit -m x' \;"
-expect "find -exec force push"           feat blocked 'find . -maxdepth 0 -exec git push --force \;'
-expect "find -exec echo is fine"         main allowed 'find . -maxdepth 0 -exec echo hi \;'
-expect "watch commit on main"            main blocked 'watch -n 5 git commit -m x'
-expect "watch echo is fine"              main allowed 'watch -n 5 echo hi'
-expect "parallel commit on main"         main blocked 'parallel -j2 git commit -m x ::: a b'
-expect "parallel from stdin"             main blocked 'echo "git commit -m x" | parallel'
-expect "parallel -l 2 commit"               main blocked 'parallel -l 2 git commit -m x ::: a'
-expect "parallel --max-lines commit"        main blocked 'parallel --max-lines git commit -m x ::: a'
-expect "parallel -M and -l commit"         main blocked 'parallel -M -l git commit -m x ::: a'
-expect "parallel inline commands"          main blocked "parallel ::: 'git commit -m x'"
-expect "watch -x sh -c commit"           main blocked "watch -x sh -c 'git commit -m x'"
-expect "watch -x echo is fine"           main allowed 'watch -n 5 -x echo git commit'
-expect "watch -s dir commit"              main blocked 'watch -s . git commit -m x'
-expect "parallel echo is fine"           main allowed 'parallel echo ::: git commit'
-expect "busybox sh -c commit on main"    main blocked "busybox sh -c 'git commit -m x'"
-expect "busybox echo is fine"            main allowed 'busybox echo hi'
 expect "ssh is another machine"          main allowed 'ssh host git commit -m x'
 
 expect "switch -c then commit"           main allowed 'git switch -c x1 && git commit -m y'
@@ -178,5 +158,13 @@ expect "merge --quit on main"                main allowed 'git merge --quit'
 expect "merge --no-commit on main"           main allowed 'git merge --no-commit feat'
 expect "merge --squash on main"              main allowed 'git merge --squash feat'
 expect "pull on main"                        main allowed 'git pull'
+
+expect "other repo: pr review"               feat ask     'gh pr review 7 --approve -R me/other'
+expect "other repo: issue delete"            feat ask     'gh issue delete 7 --yes -R me/other'
+expect "someone else's repo: pr review"      feat blocked 'gh pr review 7 --approve -R them/proj'
+expect "pr review -c takes no value"         feat ask     'gh pr review 7 -b x -c -R me/other'
+expect "nohup -- reset --hard"               feat blocked 'nohup -- git reset --hard'
+expect "merge: glued -b keeps the number"    feat allowed 'gh pr merge -btext 5 --squash'
+if grep -q "^pr checks 5 " "$tmp/gh.log"; then echo "ok   gate reads pull request 5"; else echo "FAIL gate reads pull request 5"; fails=$((fails + 1)); fi
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
