@@ -555,6 +555,16 @@ async function visualize() {
   const j = await post(actions);
   if (j) { local.pending.push({ seq: j.seq, at: new Date().toISOString(), actions }); local.view = "visualize"; commit(); }
 }
+// grill-ui overlay: a discussion message goes to the agent at once, like Explore deeper. While
+// another send still waits on the agent (or the post fails), it is staged for the next Send.
+async function discuss(id, text) {
+  if (sendState(false).disabled) return stageThread(id, text);
+  if (local.drafts[id]) delete local.drafts[id].thread; commit(); // empty the box now, so a second press finds nothing to send
+  const actions = [{ q: id, type: "thread", text }];
+  const j = await post(actions);
+  if (!j) { (st(id).thread = st(id).thread || []).push(text); return commit(); } // keep anything typed since
+  local.pending.push({ seq: j.seq, at: new Date().toISOString(), actions }); commit();
+}
 // Explore deeper skips staging: one click, one event, so the table is on its way at once.
 async function explore(id) {
   if (sendState(false).disabled || isExploring(id)) return;
@@ -683,7 +693,7 @@ function renderNav() {
       const lv = levelOf(q);
       if (lv) el.title = LEVEL_NAMES[lv] + (q.levelReason ? " · " + q.levelReason : "");
       const word = lv === "careful" || lv === "yours" ? `<span class="sword lvc-${lv}${q.status === "answered" ? " done" : ""}">${LEVEL_NAMES[lv]}</span>` : "";
-      const mark = s ? `<span class="mark staged">staged</span>`
+      const mark = s ? `<span class="mark staged">${s.answer || s.defer || s.reopen ? "staged" : "msg"}</span>`
         : pendingActions(q.id).some((a) => a.type !== "explore") ? `<span class="mark pending"><span class="spin"></span>sent</span>`
         : `<span class="mark ${esc(q.status)}">${q.status === "answered" ? CHECK + esc(keyLabel(q.answer) || "text") : esc(q.status)}</span>`;
       el.innerHTML = `<span class="id">${esc(q.id).toUpperCase()}</span><span class="t">${esc(q.title)}</span>${mark}${word}`;
@@ -779,11 +789,11 @@ function renderAside() {
   if (isExploring(q.id)) explore += `<div class="explore-wait"><span class="spin"></span> Exploring: the agent is writing a pros and cons table for this question.</div>`;
   aside.innerHTML = `
     <div class="head"><h3>Discussion</h3><div class="sub">${esc(q.id).toUpperCase()} · ${esc(q.title)}<span class="count">${thread.length} message${thread.length === 1 ? "" : "s"}</span></div></div>
-    <div class="msgs">${explore}${msgs || (explore ? "" : `<div class="empty-thread">Nothing yet. Ask anything about this question; the agent answers here on the next send.</div>`)}</div>
-    ${lk ? "" : `<div class="compose"><textarea id="thread-in" placeholder="Dig deeper on ${esc(q.id).toUpperCase()}…">${esc(d.thread || "")}</textarea><button id="stage-thread" type="button" title="Stage message (⌘↩)">Add to discussion</button></div>`}`;
+    <div class="msgs">${explore}${msgs || (explore ? "" : `<div class="empty-thread">Nothing yet. Ask anything about this question; the agent answers here.</div>`)}</div>
+    ${lk ? "" : `<div class="compose"><textarea id="thread-in" placeholder="Dig deeper on ${esc(q.id).toUpperCase()}…">${esc(d.thread || "")}</textarea><button id="stage-thread" type="button" title="Send this message to the agent now (⌘↩)">Ask the agent</button></div>`}`;
   aside.querySelectorAll("[data-rm]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); removeThread(q.id, Number(a.dataset.rm)); }));
   if (lk) return;
-  $("stage-thread").onclick = () => { const t = $("thread-in").value.trim(); if (t) stageThread(q.id, t); };
+  $("stage-thread").onclick = () => { const t = $("thread-in").value.trim(); if (t) discuss(q.id, t); };
   $("thread-in").oninput = (e) => { (local.drafts[q.id] = local.drafts[q.id] || {}).thread = e.target.value; save(); renderFooter(); };
 }
 function renderFeedback(aside) {
@@ -870,7 +880,7 @@ document.addEventListener("keydown", (e) => {
     const act = document.activeElement;
     const t = act && typeof act.value === "string" ? act.value.trim() : "";
     if (t) {
-      if (act.id === "thread-in") { const q = byId(selected); if (q) { e.preventDefault(); stageThread(q.id, t); return; } }
+      if (act.id === "thread-in") { const q = byId(selected); if (q) { e.preventDefault(); discuss(q.id, t); return; } }
       if (act.id === "free") { const q = byId(selected); if (q) { e.preventDefault(); (local.drafts[q.id] = local.drafts[q.id] || {}).free = ""; stageAnswer(q.id, { kind: "text", text: t }); return; } }
       if (act.id === "feedback-in") { e.preventDefault(); stageFeedback(t); return; }
     }
