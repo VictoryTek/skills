@@ -36,6 +36,7 @@ if (!src.includes('".grill-ui"')) fail("server.mjs overlay missing (session fold
 if (!page.includes("grill-ui overlay")) fail("page.html overlay missing (Visualize hidden)");
 if (page.includes("the design doc was written")) fail("page.html still claims a design doc is written");
 if (!page.includes("async function discuss(")) fail("page.html overlay missing (discussion sends right away)");
+if (!page.includes('"→ " + esc(keyLabel(s.answer))')) fail("page.html overlay missing (footer escapes the staged option key, upstream #46)");
 ok("overlay present in ui/");
 
 // 2. new + plain question (no level, no ratings) as the skill's default mode writes it

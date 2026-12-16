@@ -49,6 +49,10 @@ async function discuss(id, text) {
     // A question with only a staged message is not "staged" as if it had an answer.
     ['const mark = s ? `<span class="mark staged">staged</span>`',
      'const mark = s ? `<span class="mark staged">${s.answer || s.defer || s.reopen ? "staged" : "msg"}</span>`'],
+    // Upstream PR #46 (issue #45): the footer wrote a staged option key into innerHTML unescaped.
+    // Drop this entry once upstream merges it; the sync then fails here to say so.
+    ['bits.push(keysOf(s.answer).length ? "→ " + keyLabel(s.answer) : "→ text");',
+     'bits.push(keysOf(s.answer).length ? "→ " + esc(keyLabel(s.answer)) : "→ text");'],
   ],
 };
 
