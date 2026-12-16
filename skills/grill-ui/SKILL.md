@@ -147,6 +147,8 @@ errors, exit) are status, not input.
      Explore only on questions with options. (Questions the user does not understand are
      handled by `thread`: they ask in the discussion panel and you answer there.)
    - `finish` → see Finish above, after the other actions.
+   The page sends a discussion message on its own, right away, so many sends hold one `thread`
+   action and nothing else: reply in the thread, then skip step 3.
 3. Apply the loaded skills to the new answers: recompute the frontier and add the next round;
    run `domain-modeling`'s glossary and ADR steps. If an answer changes the recommendation of a
    still-open question, give it the new `rec` and `updated: true`.

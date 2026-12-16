@@ -35,6 +35,7 @@ const src = fs.readFileSync(server, "utf8"), page = fs.readFileSync(path.join(ro
 if (!src.includes('".grill-ui"')) fail("server.mjs overlay missing (session folder)");
 if (!page.includes("grill-ui overlay")) fail("page.html overlay missing (Visualize hidden)");
 if (page.includes("the design doc was written")) fail("page.html still claims a design doc is written");
+if (!page.includes("async function discuss(")) fail("page.html overlay missing (discussion sends right away)");
 ok("overlay present in ui/");
 
 // 2. new + plain question (no level, no ratings) as the skill's default mode writes it
